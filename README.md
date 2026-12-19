@@ -1,0 +1,158 @@
+# strip
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+把一个测试用例的关键步骤，按先后顺序串成一张**可缩放的流程画布**（单个 HTML 文件）：每一步一张截图（或一段命令输出），箭头标出做了什么动作，图下写着看到了什么结果。审查的人打开 `strip.html`，一屏看完整个过程，不用读 AI 的文字总结。
+
+- 给 AI 用：AI 每做完一个关键步骤，截一张图、写一句「动作 → 结果」交给它。
+- 给人看：双击 `strip.html`，像看设计稿画布一样滚轮缩放、拖拽平移、点一帧放大。
+- 零依赖：只要 Node（>= 18；`shot` 需要 >= 22）和 Chrome / Edge。
+
+![全览：8 个步骤一屏排开](docs/overview.png)
+
+点任意一帧放大，看这一步的动作、结果和标注：
+
+![放大到异常步骤](docs/focus.png)
+
+> 仓库里的 `EvidenceChain.md` 是整个设想的设计文档（给 AI 用的测试证据链验证器），`strip` 是从中落地的第一个功能：先解决「过程看得见」。
+
+## 效果
+
+- 帧 = 截图（或终端样式的命令输出），左上角是步骤编号和相对时间。
+- 帧与帧之间是蓝色箭头，箭头上的蓝字是这一步的**动作**；图下的字是**结果**。
+- 异常步骤整体标红，工具栏有「异常 N」按钮可直接跳过去。
+- 黄色区域是**相比上一张图变化的地方**（自动算出来的，可一键关掉）。
+- 橙色框是**人工标注**，框角带编号 ①，说明写在图下。
+- 整张画布可导出成一张 PNG，贴文档、发群都用得上。
+
+## 安装
+
+- 下载：到 [Releases](https://github.com/gniquil123/EvidenceChain/releases) 取 `strip-vX.Y.Z.zip`，解压到任意目录。Releases 里还有 `strip-demo-*.html`（模拟数据的示例，双击就能看效果）和 `strip-selftest-*.html`（工具自己给自己做的自测记录）。
+- 或克隆：`git clone https://github.com/gniquil123/EvidenceChain.git`
+
+真正需要的只有两个文件，放在同一目录：`strip.mjs`（命令行）和 `viewer.html`（查看器模板）。下文命令里的 `strip.mjs` 都指它。
+
+## 命令
+
+```bash
+node strip.mjs start <用例名> [--id <目录名>] [--cols <列数>]        # 开始一个用例
+node strip.mjs shot   -m "<动作 → 结果>" [--cdp <端口>] [--target <关键字>] [--full] [--mark …]
+                                                                      # 现场截屏并追加（截浏览器调试端口里的当前页）
+node strip.mjs add    <图片路径|-> -m "<动作 → 结果>" [--at <时间>] [--mark …]
+                                                                      # 追加一张已有截图（- 表示从 stdin 读图片字节）
+node strip.mjs run    [-m "<动作 → 结果>"] -- <命令>                   # 执行命令，输出记成一帧（退出码非 0 自动标红）
+node strip.mjs edit   <序号> [-m "<…>"] [--mark …] [--clear-marks]    # 改说明 / 标注
+node strip.mjs rm     <序号>                                            # 删一帧，后面的序号自动前移
+node strip.mjs build | open | list                                      # 重新生成 / 打开 / 列出用例
+```
+
+通用参数：`--root <根目录>` 指定用例放在哪（默认当前目录，也可用环境变量 `STRIP_ROOT`）；除 `start` 外都能用 `--run <用例目录>` 指定用例。目录结构是 `<根>/strips/<runId>/{meta.json, strip.jsonl, 001.png…, 001.txt…, strip.html}`。
+
+## 说明文字约定（唯一的格式要求）
+
+```
+-m "动作 → 结果"
+```
+
+- 「→」前是**动作**（画在箭头上），后是**结果**（写在图下）。只写截图里看得见的东西。
+- 结果里还要用箭头时照常写，只在第一个「→」处切分；菜单路径请用「›」：`点击【生单 › 销售出库单】 → 弹出生单窗口`。
+- 以 `!` 开头 = 异常帧：`-m "!点【确定】 → 报错「仓库名称不能为空」"`。
+- 每帧一句话，建议 50 字以内（超出会在画布上截断，完整内容在左下角悬停可见）。
+- 没有说明文字的 `add` / `shot` 会被拒绝：这是为了让每一帧都有可对照的文字。
+
+标注：`--mark x,y,w,h[=说明]`，坐标是**截图像素**（左上角为原点），可以写多个。坐标可以从浏览器工具的元素位置（bounding box）拿。
+
+## 查看器操作
+
+| 操作 | 效果 |
+|---|---|
+| 打开 | 自动适应屏幕，全部步骤一屏放完 |
+| 滚轮 | 以鼠标位置为中心缩放 |
+| 按住左键拖拽 | 平移 |
+| 点任意一帧 | 放大到该帧；`Esc` 或双击空白回全览 |
+| `←` `→` | 上一步 / 下一步 |
+| `!` 或工具栏「异常 N」 | 跳到下一个异常步骤 |
+| `0` / `1` | 适应屏幕 / 实际大小 |
+| `D` 或「变化区域」 | 开关黄色变化高亮 |
+| `P` 或「演示」 | 全屏演示模式，逐帧讲 |
+| 「导出 PNG」 | 整张画布存成一张图 |
+| `?` | 图例和快捷键 |
+| 地址栏 `strip.html#5` | 直接打开第 5 帧的放大视图 |
+
+## AI 怎么接入（按截图来源选一种）
+
+**1. ZCode 内置浏览器（browser-use）**——已实测。截图后 `nodeRepl.emitImage()`，工具结果第一行会给出自动落盘的路径（`Browser screenshot saved to: …png`），拿它去 `add`：
+
+```js
+// browser-use 的 JS cell 里（按 control-browser 技能的引导截图）
+const png = await tab.screenshot();
+await nodeRepl.emitImage(png);
+```
+
+```bash
+node strip.mjs add "<上面工具结果里的 png 路径>" -m "点击【保存】 → 提示保存成功"
+```
+
+**2. 任何开了调试端口的 Chrome / Edge**——一条命令完成截屏加记录：
+
+```bash
+# 启动浏览器时带上 --remote-debugging-port=9222
+node strip.mjs shot -m "点击【审核】 → 状态变已审核" --cdp 9222 --target "销售订单"
+```
+
+`--target` 用 URL 或标题的关键字指定截哪个页面；指定了就必须命中，否则报错退出，不会悄悄截成别的页面。`--full` 截整页。
+
+**3. 已有截图文件，或别的工具产出的图片字节**：
+
+```bash
+node strip.mjs add ./shots/03.png -m "…"
+some-tool | node strip.mjs add - -m "…"          # 从 stdin 读
+```
+
+**4. 没有界面的步骤（编译、部署、查库、调接口）**：
+
+```bash
+node strip.mjs run -m "编译 → 成功，0 个警告" -- dotnet build -nologo -v:q
+node strip.mjs run -- sqlcmd -S . -d MyDb -Q "select count(*) from SO_SalesOrder"
+```
+
+输出头 10 行和尾 18 行画在画布上，完整的存成 `NNN.txt`。
+
+## 可直接粘贴给 AI 的指令
+
+把 `<strip目录>` 换成你放 `strip.mjs` 的目录：
+
+```
+做验证时用 strip 记录过程（工具在 <strip目录>，零依赖）：
+1. 开始时执行：node <strip目录>/strip.mjs start "<用例名>"
+2. 每做完一个关键步骤，截一张图并记录：
+   node <strip目录>/strip.mjs add <截图路径> -m "<动作> → <截图里看得见的结果>"
+   界面报错、结果不符预期的步骤，说明以「!」开头。
+   编译 / 部署 / 查库这类命令用：node <strip目录>/strip.mjs run -m "<动作> → <结果>" -- <命令>
+3. 「结果」只写截图或输出里确实看得见的内容，不要写推测。
+4. 结束时执行 node <strip目录>/strip.mjs open，并把 strip.html 的路径贴给我。
+5. 最终回复里不要用文字总结「验证通过」，一切以 strip 里的帧为准。
+```
+
+## 自测
+
+```bash
+node selftest/selftest.mjs
+```
+
+它会起一个真实的无头 Chrome，发真实的鼠标 / 键盘事件操作 `strip.html`，每个检查点的截图都用 `strip shot` 收进 `selftest/strips/selftest/strip.html`——自测记录本身就是这个工具的一份成品。退出码 0 表示全部通过（40 项：18 项浏览器交互 + 22 项命令行）。
+
+重新生成模拟数据示例：`node demo/make-demo.mjs`（用无头 Chrome 把 `demo/mock.html` 的 8 个状态截成图）。
+
+## 已知限制
+
+- 截图原样内嵌进 HTML，不压缩。30 张 1080p 的图约 10 MB；嫌大就让截图端出 JPEG。
+- 「变化区域」是像素比对：整页都变了（比如跳转到新页面）时不画，避免满屏都是黄块；页面里有动画或闪烁光标时会有一些小噪块，按 `D` 可以关掉。
+- 文本帧（`run`）在 Windows 上由 cmd.exe 执行命令；需要 bash 语法时写成 `-- bash -c "…"`。
+- 用例目录（`strips/`）默认建在当前目录，记得别把它提交进代码库。
+- `strip.html` 依赖较新的浏览器（Chrome / Edge / Firefox 近几年的版本，只在 Chromium 内核上测过）；`open` 命令会优先找 Chrome。
+- 自测是在无头浏览器里跑的：真实窗口里的操作手感、`shot` 对手动启动的 Chrome、`run` 对 GBK 编码输出的解码，都没有实测过。
+
+## 协议
+
+[MIT](LICENSE)

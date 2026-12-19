@@ -1,0 +1,16 @@
+# 生成物：都能用脚本重新生成
+demo/shots/
+demo/strips/
+selftest/strips/
+selftest/log.html
+selftest/.tmp-cli/
+strips/
+dist/
+*.zip
+
+# 系统 / 编辑器
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
+node_modules/

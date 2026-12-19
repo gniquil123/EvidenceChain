@@ -1,0 +1,630 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>strip</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#EEF0F3;color:#1F2329;
+    font-family:"Microsoft YaHei","PingFang SC","Segoe UI",sans-serif;-webkit-user-select:none;user-select:none}
+  #board{position:fixed;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none}
+  #board.drag{cursor:grabbing}
+  #bar{position:fixed;top:0;left:0;right:0;height:46px;display:flex;align-items:center;gap:6px;padding:0 14px;
+    background:rgba(255,255,255,.95);border-bottom:1px solid #D3D7DD;font-size:13px;color:#5B616B;z-index:2;white-space:nowrap}
+  #bar .title{font-size:15px;font-weight:700;color:#1F2329;margin-right:8px;max-width:32vw;overflow:hidden;text-overflow:ellipsis}
+  #bar .meta{margin-right:10px}
+  #bar .grow{flex:1}
+  #bar .cur{min-width:64px;text-align:center;font-variant-numeric:tabular-nums;color:#1F2329}
+  #bar .sep{width:1px;height:18px;background:#D3D7DD;margin:0 8px}
+  button{height:28px;min-width:30px;padding:0 10px;border:1px solid #C6CBD3;border-radius:4px;background:#fff;
+    color:#333;font-family:inherit;font-size:13px;cursor:pointer}
+  button:hover{background:#F2F4F7}
+  button:active{background:#E5E8EC}
+  button.on{background:#E8F0FF;border-color:#2F6BFF;color:#1F4FD8}
+  button.warn{color:#B42318;border-color:#F1B4B0}
+  #hud{position:fixed;left:12px;bottom:12px;max-width:min(1000px,74vw);padding:8px 14px;border-radius:6px;display:none;
+    background:rgba(24,26,30,.9);color:#fff;font-size:14px;line-height:1.6;white-space:nowrap;overflow:hidden;
+    text-overflow:ellipsis;z-index:2}
+  #hud b{color:#FFD666}
+  #hud.err b{color:#FF9D95}
+  #hud .t{color:#AEB4BE;margin-right:10px}
+  #hud .mk{color:#FFB088}
+  #tip{position:fixed;right:12px;bottom:12px;padding:4px 10px;border-radius:4px;background:rgba(255,255,255,.92);
+    color:#868C96;font-size:12px;z-index:2}
+  #empty{position:fixed;inset:46px 0 0;display:flex;align-items:center;justify-content:center;color:#868C96;font-size:14px}
+  #empty[hidden]{display:none}                       /* 不写这条，display:flex 会盖掉 hidden，空提示层变成吃鼠标事件的透明盖板 */
+  #help{position:fixed;top:52px;right:12px;width:380px;padding:12px 16px 14px;background:#fff;border:1px solid #D3D7DD;
+    border-radius:6px;box-shadow:0 6px 24px rgba(0,0,0,.14);font-size:13px;line-height:1.9;color:#333;z-index:3;display:none}
+  #help h4{margin:6px 0 2px;font-size:13px;color:#1F2329}
+  #help i{display:inline-block;width:14px;height:14px;border-radius:2px;margin-right:8px;vertical-align:-2px}
+  .frame>.box{transition:stroke .08s}
+  .frame:hover>.box{stroke:#1F4FD8!important}
+  .frame.sel>.box{stroke:#1F4FD8!important;stroke-width:calc(var(--bw)*1.8)}
+  .frame.ab:hover>.box,.frame.ab.sel>.box{stroke:#E5484D!important}   /* 异常帧选中/悬停时保持红色 */
+  body.present #bar,body.present #tip{display:none}
+  body.present #hud{display:block!important;font-size:20px;left:50%;bottom:32px;transform:translateX(-50%);max-width:90vw}
+  @media (max-width:1100px){#tip{display:none}#bar .title{max-width:20vw}}
+</style>
+</head>
+<body>
+<svg id="board" xmlns="http://www.w3.org/2000/svg"></svg>
+<div id="bar">
+  <span class="title" id="title"></span><span class="meta" id="meta"></span>
+  <button id="abn" class="warn" hidden title="跳到下一个异常步骤（!）"></button>
+  <span class="grow"></span>
+  <button id="prev" title="上一步（←）">‹</button>
+  <span class="cur" id="cur">全览</span>
+  <button id="next" title="下一步（→）">›</button>
+  <span class="sep"></span>
+  <button id="zo" title="缩小">−</button><span class="cur" id="pct"></span><button id="zi" title="放大">＋</button>
+  <button id="fit" title="适应屏幕（0）">适应屏幕</button>
+  <button id="diff" title="高亮相比上一张变化的地方（D）">变化区域</button>
+  <button id="save" title="整张画布存成 PNG">导出 PNG</button>
+  <button id="play" title="演示模式（P）">演示</button>
+  <button id="helpBtn" title="图例与快捷键（?）">?</button>
+</div>
+<div id="hud"></div>
+<div id="help"></div>
+<div id="tip">滚轮缩放 · 拖拽平移 · 点帧放大 · ← → 切换 · ! 下一个异常 · P 演示 · ? 帮助</div>
+<div id="empty" hidden></div>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+(function () {
+  "use strict";
+  var DATA = JSON.parse(document.getElementById("data").textContent);
+  var $ = function (id) { return document.getElementById(id); };
+  var FRAMES = DATA.frames, META = DATA.meta;
+  var svg = $("board"), NS = "http://www.w3.org/2000/svg";
+  var FONT = '"Microsoft YaHei","PingFang SC","Segoe UI",sans-serif';
+  var BLUE = "#2F6BFF", RED = "#E5484D", MARK = "#F76808", DIFF = "#D99A00", DIFF_FILL = "rgba(255,200,0,.26)", BAR = 46;
+  // 版面比例（相对图宽）：要调版面改这里
+  var K = { gapX: 0.24, capH: 0.115, rowGap: 0.2, margin: 0.05, font: 0.0265, badge: 0.03, pad: 0.96, maxZoom: 5, diff: true };
+
+  $("title").textContent = META.title;
+  if (!FRAMES.length) {
+    $("empty").hidden = false;
+    $("empty").textContent = "这个用例还没有截图。追加一帧：node strip.mjs shot -m \"动作 → 结果\"";
+    return;
+  }
+  $("help").innerHTML =
+    "<h4>图例</h4>" +
+    '<div><i style="background:#2F6BFF"></i>箭头 + 蓝字：这一步做的动作</div>' +
+    '<div><i style="background:#1F2329"></i>图下的字：截图里看到的结果</div>' +
+    '<div><i style="background:#E5484D"></i>红色：异常步骤</div>' +
+    '<div><i style="background:#F76808"></i>橙色框：人工标注</div>' +
+    '<div><i style="background:rgba(224,168,0,.45);border:1px solid #D99A00"></i>黄色区域：相比上一张图变化的地方</div>' +
+    "<h4>操作</h4>" +
+    "<div>滚轮缩放 · 拖拽平移 · 点一帧放大 · 双击空白回全览</div>" +
+    "<div>← → 上一步 / 下一步 · ! 下一个异常 · 0 适应屏幕 · 1 实际大小</div>" +
+    "<div>D 变化区域开关 · P 演示 · Esc 退出</div>";
+
+  /* ---------- 小工具 ---------- */
+  function el(name, attrs, parent, text) {
+    var n = document.createElementNS(NS, name);
+    for (var k in attrs) n.setAttribute(k, attrs[k]);
+    if (text != null) n.textContent = text;
+    if (parent) parent.appendChild(n);
+    return n;
+  }
+  function load(src) {
+    return new Promise(function (ok, no) {
+      var i = new Image();
+      i.onload = function () { ok(i); };
+      i.onerror = function () { no(new Error("图片加载失败")); };
+      i.src = src;
+    });
+  }
+  function pad(n) { return (n < 10 ? "0" : "") + n; }
+  function secs(a, b) { return (new Date(b.replace(" ", "T")) - new Date(a.replace(" ", "T"))) / 1000; }
+  function clock(sec) {                 // 95 → "1:35"，125 → "2:05"
+    sec = Math.max(0, Math.round(sec));
+    var h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60;
+    return h ? h + ":" + pad(m) + ":" + pad(sec % 60) : m + ":" + pad(sec % 60);
+  }
+  function clockCN(sec) {
+    sec = Math.max(0, Math.round(sec));
+    var h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s = sec % 60;
+    return (h ? h + " 小时 " : "") + (m ? m + " 分 " : "") + s + " 秒";
+  }
+
+  /* ---------- 文本换行：行数最少的前提下各行尽量均匀，优先在标点处断 ---------- */
+  var meas = document.createElement("canvas").getContext("2d");
+  var BREAK_AFTER = /[\s›>/、，,;；:：]/, NO_HEAD = /[，。、；：）」』】%！？!?]/;
+  function wrapAt(text, maxW) {
+    var out = [], start = 0;
+    while (start < text.length) {
+      var end = start, brk = -1;
+      while (end < text.length && meas.measureText(text.slice(start, end + 1)).width <= maxW) {
+        end++;
+        if (BREAK_AFTER.test(text[end - 1])) brk = end;
+      }
+      if (end === start) end = 1;
+      else if (end < text.length) {
+        if (brk > start + (end - start) * 0.4) end = brk;
+        else while (end < text.length && NO_HEAD.test(text[end])) end++;
+      }
+      out.push(text.slice(start, end).trim());
+      start = end;
+    }
+    return out;
+  }
+  function wrap(text, font, maxW, maxLines) {
+    meas.font = font;
+    var total = meas.measureText(text).width;
+    if (total <= maxW) return [text];
+    var k = Math.ceil(total / maxW), lines;
+    for (var t = 0; t <= 0.8; t += 0.05) {
+      lines = wrapAt(text, Math.min(maxW, (total / k) * (1 + t)));
+      if (lines.length <= k) break;
+    }
+    if (lines.length > k) lines = wrapAt(text, maxW);
+    if (maxLines && lines.length > maxLines) {       // 超出行数：截断加省略号
+      var keep = lines.slice(0, maxLines - 1), rest = lines.slice(maxLines - 1).join(""), tail = "";
+      for (var i = 0; i < rest.length && meas.measureText(tail + rest[i] + "…").width <= maxW; i++) tail += rest[i];
+      lines = keep.concat(tail.trim() + "…");
+    }
+    return lines;
+  }
+  function textBlock(parent, str, x, y, o) {         // y 是第一行基线；above=true 时是最后一行基线（向上排）。返回行数。
+    var lines = wrap(str, (o.weight || 400) + " " + o.font + "px " + FONT, o.maxW, o.maxLines);
+    for (var i = 0; i < lines.length; i++) {
+      el("text", { x: x, y: y + (o.above ? i - lines.length + 1 : i) * o.lh, fill: o.fill, "font-size": o.font,
+        "font-weight": o.weight || 400, "text-anchor": o.anchor || "start" }, parent, lines[i]);
+    }
+    return lines.length;
+  }
+  function roundedPath(pts, r) {                     // 轴对齐折线，拐角画圆
+    var d = "M" + pts[0][0] + "," + pts[0][1];
+    for (var i = 1; i < pts.length - 1; i++) {
+      var a = pts[i - 1], p = pts[i], b = pts[i + 1];
+      var la = Math.abs(a[0] - p[0]) + Math.abs(a[1] - p[1]), lb = Math.abs(b[0] - p[0]) + Math.abs(b[1] - p[1]);
+      var q = Math.min(r, la * 0.45, lb * 0.45);
+      var u = [Math.sign(a[0] - p[0]), Math.sign(a[1] - p[1])], v = [Math.sign(b[0] - p[0]), Math.sign(b[1] - p[1])];
+      d += " L" + (p[0] + u[0] * q) + "," + (p[1] + u[1] * q) + " Q" + p[0] + "," + p[1] + " " + (p[0] + v[0] * q) + "," + (p[1] + v[1] * q);
+    }
+    var e = pts[pts.length - 1];
+    return d + " L" + e[0] + "," + e[1];
+  }
+
+  /* ---------- 变化区域：和上一帧逐格比对，找出变了的连通块（图坐标） ---------- */
+  function diffBoxes(a, b) {
+    if (a.naturalWidth !== b.naturalWidth || a.naturalHeight !== b.naturalHeight) return [];
+    var W = 320, H = Math.max(1, Math.round(W * a.naturalHeight / a.naturalWidth)), C = 16;
+    var gw = Math.ceil(W / C), gh = Math.ceil(H / C);
+    // 取缩小后的像素，并算整图亮度均值：比对前按均值归一化，整页一起变亮变暗（比如弹出遮罩）就不算变化
+    function pixels(img) {
+      var cv = document.createElement("canvas"), g;
+      cv.width = W;
+      cv.height = H;
+      g = cv.getContext("2d");
+      g.drawImage(img, 0, 0, W, H);
+      var d = g.getImageData(0, 0, W, H).data, sum = 0, n = 0;
+      for (var i = 0; i < d.length; i += 16) {
+        sum += (d[i] + d[i + 1] + d[i + 2]) / 3;
+        n++;
+      }
+      return { d: d, k: Math.max(0.5, Math.min(2, 128 / Math.max(1, sum / n))) };
+    }
+    var A = pixels(a), B = pixels(b), pa = A.d, pb = B.d, kA = A.k, kB = B.k, hits = new Uint16Array(gw * gh);
+    for (var y = 0; y < H; y++) {
+      for (var x = 0; x < W; x++) {
+        var i = (y * W + x) * 4;
+        if (Math.abs(pa[i] * kA - pb[i] * kB) + Math.abs(pa[i + 1] * kA - pb[i + 1] * kB) + Math.abs(pa[i + 2] * kA - pb[i + 2] * kB) > 72) hits[((y / C) | 0) * gw + ((x / C) | 0)]++;
+      }
+    }
+    var grid = new Uint8Array(gw * gh), total = 0, g;
+    for (g = 0; g < hits.length; g++) {
+      if (hits[g] > C * C * 0.04) { grid[g] = 1; total++; }
+    }
+    if (!total || total > grid.length * 0.5) return [];      // 没变化，或整页都变了（比如跳转）——都不用指
+    var seen = new Uint8Array(grid.length), boxes = [];
+    for (g = 0; g < grid.length; g++) {
+      if (!grid[g] || seen[g]) continue;
+      var stack = [g], x0 = gw, y0 = gh, x1 = 0, y1 = 0, n = 0;
+      seen[g] = 1;
+      while (stack.length) {
+        var q = stack.pop(), qx = q % gw, qy = (q / gw) | 0, t;
+        n++;
+        x0 = Math.min(x0, qx);
+        y0 = Math.min(y0, qy);
+        x1 = Math.max(x1, qx);
+        y1 = Math.max(y1, qy);
+        if (qx > 0 && grid[t = qy * gw + qx - 1] && !seen[t]) { seen[t] = 1; stack.push(t); }
+        if (qx < gw - 1 && grid[t = qy * gw + qx + 1] && !seen[t]) { seen[t] = 1; stack.push(t); }
+        if (qy > 0 && grid[t = (qy - 1) * gw + qx] && !seen[t]) { seen[t] = 1; stack.push(t); }
+        if (qy < gh - 1 && grid[t = (qy + 1) * gw + qx] && !seen[t]) { seen[t] = 1; stack.push(t); }
+      }
+      if (n >= 2) boxes.push({ x: x0 * C, y: y0 * C, w: (x1 - x0 + 1) * C, h: (y1 - y0 + 1) * C, n: n });   // 单格的算噪点
+    }
+    boxes.sort(function (p, q) { return q.n - p.n; });
+    var sx = a.naturalWidth / W, sy = a.naturalHeight / H;
+    return boxes.slice(0, 6).map(function (b) { return { x: b.x * sx, y: b.y * sy, w: b.w * sx, h: b.h * sy }; });
+  }
+
+  /* ---------- 布局：列数自动算（让整块画布接近窗口比例），行高取该行最高的图 ---------- */
+  function layout(frames, colsWanted) {
+    var n = frames.length, widths = frames.map(function (f) { return f.w; }).sort(function (a, b) { return a - b; });
+    var FW = widths[Math.floor((n - 1) / 2)] || 1280;                 // 列宽取中位数：混进一张特别大的图也不会撑坏版面
+    var gapX = FW * K.gapX, capH = FW * K.capH, margin = FW * K.margin;
+    function size(c) {
+      var rows = Math.ceil(n / c), rh = [], sum = 0, rowGap = 0, last = n - (rows - 1) * c;
+      for (var r = 0; r < rows; r++) {
+        var m = 0;
+        for (var i = r * c; i < Math.min(n, (r + 1) * c); i++) m = Math.max(m, (frames[i].h * FW) / frames[i].w);   // 缩到列宽后的高度
+        rh.push(m);
+        sum += m;
+      }
+      rowGap = (sum / rows) * K.rowGap;
+      return { cols: c, rows: rows, last: last, rh: rh, rowGap: rowGap,
+        w: margin * 2 + c * FW + (c - 1) * gapX + gapX / 2,
+        h: margin * 2 + sum + rows * capH + (rows - 1) * rowGap };
+    }
+    var aspect = innerWidth / Math.max(1, innerHeight - BAR), best = null;
+    for (var c = 1; c <= n; c++) {
+      var s = size(c);
+      if (colsWanted) { if (c === colsWanted) best = s; continue; }
+      s.score = Math.abs(Math.log(s.w / s.h / aspect)) + (s.rows > 1 && s.last < c * 0.5 ? 0.3 : 0);
+      if (!best || s.score < best.score) best = s;
+    }
+    if (!best) best = size(Math.min(n, 1));            // --cols 给得离谱时的兜底
+    var y = margin;
+    frames.forEach(function (f, i) {
+      var r = Math.floor(i / best.cols);
+      if (i && i % best.cols === 0) y += best.rh[r - 1] + capH + best.rowGap;
+      f.x = margin + (i % best.cols) * (FW + gapX);
+      f.y = y;
+      f.rowH = best.rh[r];
+      f.s = Math.min(FW / f.w, f.rowH / f.h);          // 图在格子里的实际显示比例与位置
+      f.dw = f.w * f.s;
+      f.dh = f.h * f.s;
+      f.dx = f.x + (FW - f.dw) / 2;
+    });
+    return { FW: FW, gapX: gapX, capH: capH, rowGap: best.rowGap, margin: margin, cols: best.cols, rows: best.rows, w: best.w, h: best.h };
+  }
+
+  /* ---------- 绘制 ---------- */
+  var frameNodes = [], badgeNodes = [], diffOn = K.diff, baseFont = 0;
+  function render(L) {
+    var font = L.FW * K.font, lh = font * 1.4, br = L.FW * K.badge, sw = font * 0.16, rx = font * 0.3;
+    baseFont = font;
+    svg.setAttribute("viewBox", "0 0 " + L.w + " " + L.h);
+    svg.setAttribute("font-family", FONT);
+    var defs = el("defs", {}, svg);
+    var step = L.FW * 0.05;
+    var pat = el("pattern", { id: "dots", width: step, height: step, patternUnits: "userSpaceOnUse" }, defs);
+    el("circle", { cx: step / 2, cy: step / 2, r: step * 0.035, fill: "#C9CED6" }, pat);
+    [["ah", BLUE], ["ahr", RED]].forEach(function (m) {
+      var mk = el("marker", { id: m[0], markerWidth: font, markerHeight: font, refX: font * 0.92, refY: font / 2,
+        orient: "auto", markerUnits: "userSpaceOnUse" }, defs);
+      el("path", { d: "M0,0 L" + font + "," + font / 2 + " L0," + font + " Z", fill: m[1] }, mk);
+    });
+    el("rect", { x: 0, y: 0, width: L.w, height: L.h, fill: "url(#dots)" }, svg);
+    var gArrow = el("g", { fill: "none", "stroke-width": sw }, svg), gFrame = el("g", {}, svg);
+
+    // 箭头 + 箭头上的动作：第 i 帧 → 第 i+1 帧，文字取第 i+1 帧的 action
+    FRAMES.forEach(function (f, i) {
+      var g = FRAMES[i + 1];
+      if (!g) return;
+      var col = g.abnormal ? RED : BLUE, mk = g.abnormal ? "ahr" : "ah", cy = f.y + f.rowH / 2;
+      var o = { font: font, weight: 700, lh: lh, maxLines: 4, anchor: "middle", above: true, fill: col };
+      if (i % L.cols === L.cols - 1) {                // 行尾：绕到下一行行首
+        var ch = f.y + f.rowH + L.capH + L.rowGap / 2, xr = f.x + L.FW + L.gapX / 2, xt = g.x + L.FW / 2;
+        el("path", { d: roundedPath([[f.x + L.FW, cy], [xr, cy], [xr, ch], [xt, ch], [xt, g.y - font * 0.25]], font * 0.8),
+          stroke: col, "marker-end": "url(#" + mk + ")" }, gArrow);
+        o.maxW = (xr - xt) * 0.8;
+        textBlock(gArrow, g.action, (xr + xt) / 2, ch - font * 0.45, o);
+      } else {
+        el("path", { d: "M" + (f.x + L.FW + font * 0.25) + "," + cy + " H" + (g.x - font * 0.25), stroke: col, "marker-end": "url(#" + mk + ")" }, gArrow);
+        o.maxW = L.gapX - font * 0.5;
+        textBlock(gArrow, g.action, (f.x + L.FW + g.x) / 2, cy - font * 0.5, o);
+      }
+    });
+
+    // 帧：图 + 变化区域 + 标注 + 边框 + 编号 + 时间 + 图下的结果
+    FRAMES.forEach(function (f, i) {
+      var ab = !!f.abnormal, bw = ab ? sw * 1.5 : sw;
+      var g = el("g", { "class": ab ? "frame ab" : "frame", "data-i": i, cursor: "pointer" }, gFrame);
+      frameNodes[i] = g;
+      el("rect", { x: f.dx, y: f.y, width: f.dw, height: f.dh, rx: rx, fill: "#fff" }, g);
+      if (f.type === "text") renderText(g, f);       // 文本帧：命令输出，终端样式
+      else el("image", { x: f.dx, y: f.y, width: f.dw, height: f.dh, preserveAspectRatio: "xMidYMin meet", href: f.href }, g);
+      if (f.diff && f.diff.length) {                   // 相比上一帧变化的地方
+        var gd = el("g", { "class": "diff", display: diffOn ? "inline" : "none" }, g);
+        f.diff.forEach(function (b) {
+          el("rect", { x: f.dx + b.x * f.s, y: f.y + b.y * f.s, width: b.w * f.s, height: b.h * f.s, rx: rx * 0.4,
+            fill: DIFF_FILL, stroke: DIFF, "stroke-width": sw * 0.9, "stroke-dasharray": font * 0.5 + " " + font * 0.35 }, gd);
+        });
+      }
+      (f.type === "text" ? [] : f.marks || []).forEach(function (m, j) {   // 人工标注：橙框 + 框角编号；说明文字写在图下
+        var mx = f.dx + m.x * f.s, my = f.y + m.y * f.s, mr = br * 0.62;
+        el("rect", { x: mx, y: my, width: m.w * f.s, height: m.h * f.s, rx: rx * 0.4, fill: "none", stroke: MARK, "stroke-width": sw * 1.6 }, g);
+        el("circle", { cx: mx, cy: my, r: mr, fill: MARK, stroke: "#fff", "stroke-width": sw * 0.9 }, g);
+        el("text", { x: mx, y: my, fill: "#fff", "font-size": mr * 1.35, "font-weight": 700, "text-anchor": "middle", "dominant-baseline": "central" }, g, String(j + 1));
+      });
+      el("rect", { x: f.dx, y: f.y, width: f.dw, height: f.dh, rx: rx, fill: "none", stroke: ab ? RED : "#A9AFB9", "stroke-width": bw,
+        "class": "box", style: "--bw:" + bw }, g);
+      var bc = el("circle", { cx: f.dx, cy: f.y, r: br, fill: ab ? RED : BLUE, stroke: "#fff", "stroke-width": sw * 0.9 }, g);
+      var bt = el("text", { x: f.dx, y: f.y, fill: "#fff", "font-size": font * 0.95, "font-weight": 700, "text-anchor": "middle",
+        "dominant-baseline": "central" }, g, String(f.seq));
+      var tm = el("text", { y: f.y - font * 0.15, fill: "#6B7280", "font-size": font * 0.8 }, g, "T+" + clock(secs(FRAMES[0].at, f.at)));
+      badgeNodes[i] = { c: bc, t: bt, tm: tm };        // 时间放图上方，不压截图
+      var cy = f.y + f.rowH + font * 1.3, hasMark = (f.marks || []).some(function (m) { return m.note; });
+      var lines = textBlock(g, f.result, f.x, cy,
+        { font: font, weight: 400, lh: lh, maxW: L.FW, maxLines: hasMark ? 2 : 3, fill: ab ? "#B42318" : "#1F2329" });
+      if (hasMark) textBlock(g, markNotes(f), f.x, cy + lines * lh,          // 标注说明：① …　② …
+        { font: font * 0.9, weight: 700, lh: lh, maxW: L.FW, maxLines: 1, fill: "#C2410C" });
+    });
+  }
+  var CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮";
+  var MONO = 'Consolas,"Courier New","Microsoft YaHei",monospace';
+  // 文本帧：第一行是命令，右上角是退出码；版面尺寸和 strip.mjs 里的 TEXT 一一对应
+  function renderText(g, f) {
+    var s = f.s, pad = 14 * s, fs = 13 * s, ok = f.exitCode === 0;
+    el("rect", { x: f.dx, y: f.y, width: f.dw, height: f.dh, rx: baseFont * 0.3, fill: "#1E2126" }, g);
+    el("text", { x: f.dx + pad, y: f.y + 24 * s, fill: "#9AA2AD", "font-size": 12.5 * s, "font-family": MONO, style: "white-space:pre" }, g,
+      "$ " + (f.cmd.length > 110 ? f.cmd.slice(0, 110) + "…" : f.cmd));
+    var chip = `退出码 ${f.exitCode} · ${f.ms < 1000 ? f.ms + " 毫秒" : (f.ms / 1000).toFixed(1) + " 秒"}`;
+    meas.font = "700 " + 12.5 * s + "px " + MONO;
+    var cw = meas.measureText(chip).width + 20 * s;
+    el("rect", { x: f.dx + f.dw - pad - cw, y: f.y + 10 * s, width: cw, height: 24 * s, rx: 4 * s, fill: ok ? "#238636" : "#B62324" }, g);
+    el("text", { x: f.dx + f.dw - pad - cw / 2, y: f.y + 26.5 * s, fill: "#fff", "font-size": 12.5 * s, "font-weight": 700, "font-family": MONO, "text-anchor": "middle" }, g, chip);
+    f.lines.forEach(function (ln, j) {
+      el("text", { x: f.dx + pad, y: f.y + (58 + j * 20) * s, fill: "#D7DBE0", "font-size": fs, "font-family": MONO, style: "white-space:pre" }, g, ln);
+    });
+  }
+  function markNotes(f) {                              // 「① 说明　② 说明」，不带说明的标注只画框不列
+    return (f.marks || []).map(function (m, j) { return (m.note ? (CIRCLED[j] || "(" + (j + 1) + ")") + " " + m.note : ""); })
+      .filter(Boolean).join("　");
+  }
+
+  /* ---------- 视图：缩放 / 平移 / 选中 ---------- */
+  var vb = { x: 0, y: 0, w: 100, h: 100 }, selected = -1, selectedPrev = -1, L = null, abnList = [];
+  function barH() { return document.body.classList.contains("present") ? 0 : BAR; }
+  function zoom() { return Math.min(innerWidth / vb.w, innerHeight / vb.h); }      // 屏幕像素 / 画布单位
+  function fitScale() { return Math.min(innerWidth * K.pad / L.w, (innerHeight - barH()) * K.pad / L.h); }
+  function clamp(s) { return Math.max(fitScale() * 0.5, Math.min(s, K.maxZoom)); }
+  function apply() {
+    svg.setAttribute("viewBox", vb.x + " " + vb.y + " " + vb.w + " " + vb.h);
+    var z = zoom();
+    $("pct").textContent = Math.round(z * 100) + "%";
+    var r = Math.min(baseFont * 2.6, Math.max(K.badge * L.FW, 13 / z));       // 缩得很小时编号不跟着变小
+    for (var i = 0; i < badgeNodes.length; i++) {
+      var b = badgeNodes[i];
+      b.c.setAttribute("r", r);
+      b.c.setAttribute("stroke-width", r * 0.14);
+      b.t.setAttribute("font-size", r * 1.68);
+      b.tm.setAttribute("x", FRAMES[i].dx + r + baseFont * 0.3);
+    }
+  }
+  function setScale(s, cx, cy) {                     // 让画布点 (cx,cy) 落在可视区中心，比例 s
+    s = clamp(s);
+    vb.w = innerWidth / s;
+    vb.h = innerHeight / s;
+    vb.x = cx - vb.w / 2;
+    vb.y = cy - (barH() + (innerHeight - barH()) / 2) / s;
+    apply();
+  }
+  function zoomAt(px, py, f) {                       // 以屏幕点 (px,py) 为中心缩放 f 倍
+    var s = zoom(), cx = vb.x + px / s, cy = vb.y + py / s, ns = clamp(s * f);
+    vb.w = innerWidth / ns;
+    vb.h = innerHeight / ns;
+    vb.x = cx - px / ns;
+    vb.y = cy - py / ns;
+    apply();
+  }
+  function center() {
+    var s = zoom();
+    return [vb.x + innerWidth / 2 / s, vb.y + (barH() + (innerHeight - barH()) / 2) / s];
+  }
+  function setHash(h) {
+    try { history.replaceState(null, "", h ? "#" + h : location.pathname + location.search); } catch (e) { /* file:// 下个别浏览器不允许 */ }
+  }
+  function showHud(i) {
+    var h = $("hud");
+    if (i < 0) { h.style.display = "none"; return; }
+    var f = FRAMES[i];
+    h.className = f.abnormal ? "err" : "";
+    h.textContent = "";
+    var b = document.createElement("b"), t = document.createElement("span"), a = document.createElement("b");
+    b.textContent = "#" + f.seq;
+    t.className = "t";
+    t.textContent = "T+" + clock(secs(FRAMES[0].at, f.at));
+    a.textContent = f.action;
+    h.append(b, " ", t, a, f.action ? " → " : "", f.result);
+    var notes = markNotes(f);
+    if (notes) {
+      var mk = document.createElement("span");
+      mk.className = "mk";
+      mk.textContent = "　" + notes;
+      h.appendChild(mk);
+    }
+    h.style.display = "block";
+  }
+  function select(i) {
+    selected = i;
+    if (selectedPrev >= 0 && frameNodes[selectedPrev]) frameNodes[selectedPrev].classList.remove("sel");
+    if (i >= 0) {
+      frameNodes[i].classList.add("sel");
+      $("cur").textContent = (i + 1) + " / " + FRAMES.length;
+      setHash(String(i + 1));
+    } else {
+      $("cur").textContent = "全览";
+      setHash("");
+    }
+    showHud(i);
+    selectedPrev = i;
+  }
+  function fit() { if (L) { select(-1); setScale(fitScale(), L.w / 2, L.h / 2); } }
+  function focus(i) {                                // 放大到第 i 帧（连同左上的动作文字和图下结果）
+    if (!L) return;
+    var f = FRAMES[i];
+    var x = Math.max(0, f.x - L.gapX * 0.75), y = Math.max(0, f.y - L.rowGap * 0.75);
+    var w = Math.min(L.w, f.x + L.FW + L.gapX * 0.1 + L.margin) - x, h = Math.min(L.h, f.y + f.rowH + L.capH + L.rowGap * 0.6) - y;
+    select(i);
+    setScale(Math.min(innerWidth * 0.97 / w, (innerHeight - barH()) * 0.97 / h), x + w / 2, y + h / 2);
+  }
+  function nextAbnormal() {                          // 依次跳到异常帧，转一圈回到第一个
+    if (!abnList.length) return;
+    var n = null;
+    for (var k = 0; k < abnList.length; k++) if (abnList[k] > selected) { n = abnList[k]; break; }
+    focus(n === null ? abnList[0] : n);
+  }
+  function setDiff(on) {
+    diffOn = on;
+    $("diff").classList.toggle("on", on);
+    Array.prototype.forEach.call(svg.querySelectorAll(".diff"), function (g) { g.setAttribute("display", on ? "inline" : "none"); });
+  }
+  function present() {
+    document.body.classList.add("present");
+    if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(function () {});
+    focus(0);
+  }
+  function exitPresent() {
+    document.body.classList.remove("present");
+    if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(function () {});
+  }
+  function toggleHelp(force) {
+    $("help").style.display = force === undefined ? ($("help").style.display === "block" ? "none" : "block") : force ? "block" : "none";
+  }
+
+  // 整张画布存成 PNG：把 SVG 原样序列化后画到 canvas 上
+  function exportPng() {
+    var clone = svg.cloneNode(true);
+    clone.setAttribute("width", L.w);
+    clone.setAttribute("height", L.h);
+    Array.prototype.forEach.call(clone.querySelectorAll(".sel"), function (n) { n.classList.remove("sel"); });
+    Array.prototype.forEach.call(clone.querySelectorAll("[display]"), function (n) { if (n.getAttribute("display") === "none") n.remove(); });
+    var url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(clone)], { type: "image/svg+xml;charset=utf-8" }));
+    var img = new Image();
+    img.onload = function () {
+      var k = Math.min(1, 12000 / L.w, 12000 / L.h);          // 超大画布降采样，避免超出浏览器画布上限
+      var c = document.createElement("canvas"), a = document.createElement("a");
+      c.width = Math.round(L.w * k);
+      c.height = Math.round(L.h * k);
+      var g = c.getContext("2d");
+      g.fillStyle = "#EEF0F3";
+      g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      c.toBlob(function (blob) {
+        var u = URL.createObjectURL(blob);
+        a.href = u;
+        a.download = (META.title || "strip").replace(/[\\/:*?"<>|]/g, "_") + "-" + FRAMES[0].at.slice(0, 10) + ".png";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () { URL.revokeObjectURL(u); }, 5000);
+      }, "image/png");
+    };
+    img.onerror = function () { alert("导出失败：这张画布太大，浏览器画不了"); };
+    img.src = url;
+  }
+
+  /* ---------- 事件 ---------- */
+  var drag = null;
+  svg.addEventListener("pointerdown", function (e) {
+    if (e.button !== 0) return;
+    toggleHelp(false);
+    drag = { x: e.clientX, y: e.clientY, moved: false, hit: e.target.closest ? e.target.closest(".frame") : null };
+    svg.classList.add("drag");
+    try { svg.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+  });
+  svg.addEventListener("pointermove", function (e) {
+    if (!drag) return;
+    var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) > 4) drag.moved = true;
+    if (drag.moved) { var s = zoom(); vb.x -= dx / s; vb.y -= dy / s; apply(); }
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+  });
+  svg.addEventListener("pointerup", function (e) {
+    svg.classList.remove("drag");
+    if (!drag) return;
+    var d = drag;
+    drag = null;
+    if (!d.moved && d.hit) focus(Number(d.hit.getAttribute("data-i")));   // 没拖动就是点击：放大该帧
+  });
+  svg.addEventListener("pointercancel", function () { drag = null; svg.classList.remove("drag"); });
+  svg.addEventListener("dblclick", function (e) { if (!e.target.closest(".frame")) fit(); });
+  svg.addEventListener("wheel", function (e) {
+    e.preventDefault();
+    zoomAt(e.clientX, e.clientY, Math.exp(-Math.max(-120, Math.min(120, e.deltaY)) * (e.ctrlKey ? 0.012 : 0.0018)));
+  }, { passive: false });
+  svg.addEventListener("pointerover", function (e) {
+    var g = e.target.closest(".frame");
+    if (g && !drag) showHud(Number(g.getAttribute("data-i")));
+  });
+  svg.addEventListener("pointerout", function (e) {
+    if (!(e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest(".frame"))) showHud(selected);
+  });
+  window.addEventListener("keydown", function (e) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    var k = e.key;
+    if (k === "ArrowRight" || k === "ArrowDown" || k === "PageDown") { focus(Math.min(FRAMES.length - 1, selected + 1)); e.preventDefault(); }
+    else if (k === "ArrowLeft" || k === "ArrowUp" || k === "PageUp") { focus(Math.max(0, selected - 1)); e.preventDefault(); }
+    else if (k === "0") fit();
+    else if (k === "1") setScale(1, center()[0], center()[1]);
+    else if (k === "+" || k === "=") zoomAt(innerWidth / 2, innerHeight / 2, 1.25);
+    else if (k === "-" || k === "_") zoomAt(innerWidth / 2, innerHeight / 2, 0.8);
+    else if (k === "p" || k === "P") present();
+    else if (k === "d" || k === "D") setDiff(!diffOn);
+    else if (k === "!") nextAbnormal();
+    else if (k === "?") toggleHelp();
+    else if (k === "Escape") { if ($("help").style.display === "block") toggleHelp(false); else { exitPresent(); fit(); } }
+  });
+  function relayout() {                              // 窗口比例变了：按新比例重排列数（只在全览时做，免得图在鼠标底下乱跳）
+    L = layout(FRAMES, META.cols);
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    frameNodes = [];
+    badgeNodes = [];
+    selectedPrev = -1;
+    render(L);
+    fit();
+  }
+  var resizeTimer = 0;
+  window.addEventListener("resize", function () {
+    if (!L) return;
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () { if (selected < 0) relayout(); else focus(selected); }, 150);   // 窗口变了，保持“占满”
+  });
+  document.addEventListener("fullscreenchange", function () {
+    if (!document.fullscreenElement) { exitPresent(); fit(); }
+    else if (selected >= 0) focus(selected);
+  });
+  $("prev").onclick = function () { focus(Math.max(0, selected <= 0 ? 0 : selected - 1)); };
+  $("next").onclick = function () { focus(Math.min(FRAMES.length - 1, selected + 1)); };
+  $("zo").onclick = function () { zoomAt(innerWidth / 2, innerHeight / 2, 0.8); };
+  $("zi").onclick = function () { zoomAt(innerWidth / 2, innerHeight / 2, 1.25); };
+  $("fit").onclick = fit;
+  $("play").onclick = present;
+  $("save").onclick = exportPng;
+  $("helpBtn").onclick = function (e) { e.stopPropagation(); toggleHelp(); };
+  $("abn").onclick = nextAbnormal;
+  $("diff").onclick = function () { setDiff(!diffOn); };
+  window.addEventListener("pointerdown", function (e) { if (!e.target.closest("#help") && e.target !== $("helpBtn")) toggleHelp(false); }, true);
+  window.__strip = { canvas: function () { return L ? { w: L.w, h: L.h, cols: L.cols } : null; } };   // 自测脚本用
+
+  /* ---------- 启动 ---------- */
+  var imgs = [];
+  Promise.all(FRAMES.map(function (f, i) {
+    if (f.type === "text") return null;               // 文本帧没有图，尺寸在生成时就定好了
+    return load(f.href).then(function (img) { imgs[i] = img; f.w = img.naturalWidth || 1280; f.h = img.naturalHeight || 800; });
+  })).then(function () {
+    var h = parseInt(location.hash.slice(1), 10);      // 先读：fit() 会清掉地址栏里的 hash
+    for (var i = 1; i < FRAMES.length; i++) {
+      if (!FRAMES[i].type && !FRAMES[i - 1].type) FRAMES[i].diff = diffBoxes(imgs[i - 1], imgs[i]);
+    }
+    L = layout(FRAMES, META.cols);
+    render(L);
+    $("meta").textContent = FRAMES[0].at.slice(0, 10) + " · " + FRAMES.length + " 步 · " + clockCN(secs(FRAMES[0].at, FRAMES[FRAMES.length - 1].at));
+    abnList = FRAMES.reduce(function (a, f, i) { if (f.abnormal) a.push(i); return a; }, []);
+    $("abn").hidden = !abnList.length;
+    $("abn").textContent = "异常 " + abnList.length;
+    setDiff(diffOn);
+    fit();                                              // strip.html#3 = 直接打开第 3 帧的放大视图
+    if (h >= 1 && h <= FRAMES.length) focus(h - 1);
+  }).catch(function (err) { $("meta").textContent = String(err.message || err); });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>ERP 演示 · 销售订单</title>
+<style>
+  *{box-sizing:border-box;margin:0}
+  body{width:1440px;height:900px;overflow:hidden;background:#F1F3F6;color:#333;
+    font:14px/1.5 "Microsoft YaHei","Segoe UI",sans-serif}
+  .top{height:52px;background:#1C5FB5;color:#fff;display:flex;align-items:center;padding:0 20px;gap:26px}
+  .top .logo{font-size:17px;font-weight:700}
+  .top .nav{display:flex;gap:24px;font-size:14px;opacity:.88}
+  .top .nav .on{font-weight:700;opacity:1;border-bottom:2px solid #fff;padding-bottom:4px}
+  .top .user{margin-left:auto;font-size:13px;opacity:.9}
+  .crumb{height:38px;background:#fff;border-bottom:1px solid #E3E6EA;display:flex;align-items:center;padding:0 20px;color:#666;font-size:13px;gap:6px}
+  .crumb b{color:#333;font-weight:400}
+  .body{display:flex;height:810px}
+  .menu{width:190px;background:#fff;border-right:1px solid #E3E6EA;padding:10px 0}
+  .menu div{padding:9px 20px;font-size:14px;color:#444}
+  .menu .on{background:#E8F1FC;color:#1C5FB5;font-weight:700;border-right:2px solid #1C5FB5}
+  .main{flex:1;padding:14px 18px}
+  .tools{display:flex;gap:8px;margin-bottom:12px}
+  .btn{display:inline-block;padding:5px 14px;border:1px solid #C9CED6;border-radius:3px;font-size:13px;
+    background:linear-gradient(#fff,#F4F5F7);color:#333}
+  .btn.dis{color:#AAA}
+  .filters{display:flex;gap:12px;align-items:center;background:#fff;border:1px solid #E3E6EA;padding:9px 12px;margin-bottom:12px;font-size:13px}
+  input{height:26px;border:1px solid #C9CED6;padding:0 6px;font:13px "Microsoft YaHei",sans-serif;color:#333;background:#fff}
+  table{width:100%;border-collapse:collapse;background:#fff;font-size:13px}
+  th,td{border:1px solid #DDE1E6;padding:7px 10px;text-align:left;height:32px}
+  th{background:#F3F5F8;font-weight:700;color:#555}
+  .list td:nth-child(5){text-align:right;font-variant-numeric:tabular-nums}
+  .form td:nth-child(n+3):nth-child(-n+5){text-align:right;font-variant-numeric:tabular-nums}
+  .tag{display:inline-block;padding:0 9px;border-radius:10px;font-size:12px;line-height:19px}
+  .tag.ok{background:#E3F6E8;color:#1D7A35}
+  .tag.no{background:#FDECCC;color:#9A5B00}
+  .form{background:#fff;border:1px solid #E3E6EA;padding:16px 18px 14px}
+  .form .hd{display:flex;gap:26px;margin-bottom:14px;font-size:13px}
+  .form .hd label{color:#777}
+  .form .foot{margin-top:14px;color:#777;font-size:13px;display:flex;gap:30px;align-items:center}
+  .form .foot b{color:#333}
+  .toast{position:fixed;top:64px;left:50%;transform:translateX(-50%);padding:9px 22px;border-radius:4px;color:#fff;
+    font-size:14px;box-shadow:0 4px 14px rgba(0,0,0,.18);white-space:nowrap}
+  .toast.ok{background:#2E9E52}
+  .toast.err{background:#D93A3A}
+  .mask{position:fixed;left:0;right:0;top:52px;bottom:0;background:rgba(0,0,0,.28)}
+  .dlg{position:fixed;top:250px;left:50%;transform:translateX(-50%);width:470px;background:#fff;border-radius:5px;
+    box-shadow:0 8px 30px rgba(0,0,0,.3);overflow:hidden}
+  .dlg .t{padding:12px 18px;border-bottom:1px solid #E3E6EA;font-weight:700;font-size:15px}
+  .dlg .c{padding:18px;font-size:13px}
+  .dlg .row{margin-bottom:12px;display:flex;align-items:center;gap:10px}
+  .dlg .row label{width:80px;color:#666}
+  .dlg .row input{flex:1;height:28px}
+  .dlg .row input.bad{border-color:#D93A3A;background:#FFF5F5}
+  .dlg .msg{color:#B42318;margin:-4px 0 10px 90px}
+  .dlg .note{color:#999}
+  .dlg .b{padding:12px 18px;border-top:1px solid #E3E6EA;display:flex;gap:8px;justify-content:flex-end}
+  .demo{position:fixed;right:14px;bottom:12px;font-size:12px;color:#98A0AB;border:1px solid #D5D9DF;padding:2px 8px;
+    border-radius:3px;background:#fff}
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="logo">ERP 演示环境</div>
+  <div class="nav"><span>首页</span><span class="on">销售管理</span><span>采购管理</span><span>库存管理</span><span>基础档案</span><span>系统管理</span></div>
+  <div class="user">演示用户 ▾</div>
+</div>
+<div class="crumb" id="crumb"></div>
+<div class="body"><div class="menu" id="menu"></div><div class="main" id="main"></div></div>
+<div class="demo">DEMO · 模拟数据</div>
+<div id="layer"></div>
+<script>
+// ?step=N 渲染模拟用例第 N 步完成后的界面状态
+var S = Number(new URLSearchParams(location.search).get("step") || 1);
+var ST = {
+  1: { view: "list" },
+  2: { view: "order", filled: 0 },
+  3: { view: "order", filled: 1 },
+  4: { view: "order", filled: 1, saved: 1, toast: ["ok", "保存成功"] },
+  5: { view: "order", filled: 1, saved: 1, approved: 1, toast: ["ok", "审核成功"] },
+  6: { view: "order", filled: 1, saved: 1, approved: 1, dlg: "open" },
+  7: { view: "order", filled: 1, saved: 1, approved: 1, dlg: "error" },
+  8: { view: "out", toast: ["ok", "生单成功：销售出库单 SC-20261219-001"] }
+}[S] || {};
+
+var $ = function (id) { return document.getElementById(id); };
+function btn(t, pri, dis) { return '<span class="btn' + (pri ? " pri" : "") + (dis ? " dis" : "") + '">' + t + "</span>"; }
+function tag(t, c) { return '<span class="tag ' + c + '">' + t + "</span>"; }
+function row(cells) { return "<tr>" + cells.map(function (c) { return "<td>" + c + "</td>"; }).join("") + "</tr>"; }
+function blank(n, cols) { var s = ""; for (var i = 0; i < n; i++) s += row(new Array(cols).fill("")); return s; }
+function table(cls, head, body) {
+  return '<table class="' + cls + '"><thead><tr>' + head.map(function (h) { return "<th>" + h + "</th>"; }).join("") +
+    "</tr></thead><tbody>" + body + "</tbody></table>";
+}
+var ITEM = ["1001", "ThinkPad E14 笔记本电脑", "10", "1,200.00", "12,000.00"];
+var ITEM_HEAD = ['<span style="color:#777">存货编码</span>', "存货名称", "数量", "单价", "金额"];
+
+function listView() {
+  return '<div class="tools">' + btn("新增") + btn("审核") + btn("弃审", 0, 1) + btn("生单/下游单据") + btn("关闭") + btn("删除") + "</div>" +
+    '<div class="filters">单据编号 <input placeholder="SO-2026…"> 单据日期 <input value="2026-12-01" style="width:112px"> 至 <input value="2026-12-19" style="width:112px"> 客户 <input placeholder="请选择" style="width:180px"> <span class="btn">查询</span></div>' +
+    table("list", ["单据编号", "单据日期", "客户", "仓库", "金额合计", "状态", "关联出库单"],
+      row(["SO-20261218-003", "2026-12-18", "北京华信科技有限公司", "主仓库", "8,600.00", tag("已审核", "ok"), "SC-20261218-007"]) +
+      row(["SO-20261219-001", "2026-12-19", "上海恒达贸易有限公司", "主仓库", "3,200.00", tag("未审核", "no"), "—"]));
+}
+
+function orderView(st) {
+  var f = st.filled;
+  var state = st.approved ? tag("已审核", "ok") : st.saved ? tag("未审核", "no") : "未保存";
+  return '<div class="tools">' + btn("保存", 1, f) + btn("审核", 1, !st.saved || !!st.approved) + btn("弃审", 0, !st.approved) +
+    btn("生单/下游单据", 1, !st.approved) + btn("关闭") + "</div>" +
+    '<div class="form"><div class="hd">' +
+    "<span><label>单据编号：</label><input value=\"SO-20261219-002\" readonly></span>" +
+    "<span><label>单据日期：</label><input value=\"2026-12-19\" style=\"width:112px\"></span>" +
+    "<span><label>客户：</label><input " + (f ? "value=\"北京华信科技有限公司\"" : "placeholder=\"请选择\"") + " style=\"width:170px\"></span>" +
+    "<span><label>仓库：</label><input placeholder=\"请选择\" style=\"width:130px\"></span></div>" +
+    table("form", ITEM_HEAD, (f ? row(ITEM) : "") + blank(f ? 3 : 4, 5)) +
+    '<div class="foot"><span>合计：<b>' + (f ? "12,000.00" : "0.00") + "</b></span><span>状态：" + state + "</span><span>制单人：演示用户</span></div></div>";
+}
+
+function outView() {
+  return '<div class="tools">' + btn("保存") + btn("审核", 1) + btn("关闭") + "</div>" +
+    '<div class="form"><div class="hd">' +
+    "<span><label>单据编号：</label><input value=\"SC-20261219-001\" readonly></span>" +
+    "<span><label>出库日期：</label><input value=\"2026-12-19\" style=\"width:112px\"></span>" +
+    "<span><label>客户：</label><input value=\"北京华信科技有限公司\" style=\"width:170px\"></span>" +
+    "<span><label>仓库：</label><input value=\"主仓库\" style=\"width:130px\"></span></div>" +
+    table("form", ITEM_HEAD.concat("来源单据"), row(ITEM.concat("SO-20261219-002")) + blank(3, 6)) +
+    '<div class="foot"><span>合计：<b>12,000.00</b></span><span>状态：' + tag("未审核", "no") + "</span><span>来源：销售订单 SO-20261219-002</span></div></div>";
+}
+
+var isOut = ST.view === "out";
+$("crumb").innerHTML = isOut ? "销售管理 / 销售出库单 / <b>销售出库单</b>" : "销售管理 / 销售订单 / <b>销售订单</b>";
+$("menu").innerHTML = ["销售订单", "销售出库单", "销售退货单", "客户档案", "价格管理"].map(function (m) {
+  return '<div class="' + ((isOut ? m === "销售出库单" : m === "销售订单") ? "on" : "") + '">' + m + "</div>";
+}).join("");
+$("main").innerHTML = isOut ? outView() : ST.view === "list" ? listView() : orderView(ST);
+
+var layer = "";
+if (ST.toast) layer += '<div class="toast ' + ST.toast[0] + '">' + ST.toast[1] + "</div>";
+if (ST.dlg) {
+  var bad = ST.dlg === "error";
+  layer += '<div class="mask"></div><div class="dlg"><div class="t">生成销售出库单</div><div class="c">' +
+    '<div class="row"><label>出库日期</label><input value="2026-12-19"></div>' +
+    '<div class="row"><label>仓库</label><input class="' + (bad ? "bad" : "") + '" placeholder="请选择"></div>' +
+    (bad ? '<div class="msg">仓库名称不能为空</div>' : "") +
+    '<div class="note">来源单据：销售订单 SO-20261219-002，合计 12,000.00</div></div>' +
+    '<div class="b"><span class="btn">取消</span><span class="btn" style="background:#1C5FB5;border-color:#1C5FB5;color:#fff">确定</span></div></div>';
+}
+$("layer").innerHTML = layer;
+</script>
+</body>
+</html>
