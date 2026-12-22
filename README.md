@@ -45,7 +45,8 @@ node evidence.mjs edit   <序号> [-m "<…>"] [--mark …] [--clear-marks]    #
 node evidence.mjs rm     <序号> --reason "<原因>"                        # 删一帧（异常帧禁止删）
 node evidence.mjs finish                                                  # 完整性校验 + 封板：不过则列出违规项并 exit 1
 node evidence.mjs build | open | list                                      # 重新生成 / 打开 / 列出用例
-node evidence.mjs hub [--open]                                             # 全部用例的总览页（批量查看）
+node evidence.mjs hub [--open]                                             # 全部用例的总览页（静态，批量查看）
+node evidence.mjs serve [--port 7777] [--no-open]                           # 控制台：批量查看产物、表单新建用例、默认选项
 ```
 
 通用参数：`--root <根目录>` 指定用例放在哪（默认当前目录，也可用环境变量 `EVIDENCE_ROOT`）；除 `start` 外都能用 `--run <用例目录>` 指定用例。目录结构是 `<根>/.evidence/<runId>/{meta.json, evidence.jsonl, 001.png…, 001.txt…, evidence.html}`。
@@ -60,6 +61,18 @@ node evidence.mjs hub [--open]                                             # 全
 - 通过则**封板**：此后 `add` / `shot` / `rm` 全部拒绝，`edit` 不能改异常标记——防"验完再补图 / 事后粉饰"。
 - 未封板的画布顶部有黄条"未通过完整性校验"；封板的画布显示绿条：验收点 → 帧号对照，点击帧号直接跳到那张图。
 - 多条链的批量查看：`node evidence.mjs hub --open` 生成总览页（每条链的帧数、验收点覆盖、异常数、封板状态）。
+
+## 控制台（工具自己的页面）
+
+```bash
+node evidence.mjs serve        # 默认 http://127.0.0.1:7777（--port 改端口，--no-open 不自动开浏览器）
+```
+
+一个只绑本机的本地网页，三个用途：
+
+- **批量查看产物**：所有用例一张表——帧数、异常、验收点覆盖、封板状态，点「打开画布」直接看；
+- **表单新建用例**：填用例名和验收点就能开链，强制门槛与命令行完全一致（不填验收点照样被拒）；页面上可以直接点「封板（finish）」；
+- **设置默认选项**：必需证据类型（image / text）、列数，存进 `.evidence/config.json`——命令行 `start` 不带参数时也使用这套默认值。
 
 ## 说明文字约定（唯一的格式要求）
 

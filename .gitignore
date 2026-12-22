@@ -4,6 +4,7 @@ demo/.evidence/
 selftest/.evidence/
 selftest/log.html
 selftest/.tmp-cli/
+selftest/.tmp-serve/
 .evidence/
 dist/
 *.zip

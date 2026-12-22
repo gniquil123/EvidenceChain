@@ -71,9 +71,11 @@ async function main() {
   const chrome = spawn(browser, ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=1",
     `--window-size=${W},${H}`, `--remote-debugging-port=${PORT}`, `--user-data-dir=${profile}`, "--no-first-run",
     "--no-default-browser-check", DEMO], { stdio: "ignore" });
+  let srv = null;
   const cleanup = () => {
     try { chrome.kill(); } catch { /* ignore */ }
-    for (const d of [profile, dl, path.join(here, ".tmp-cli")]) {
+    try { if (srv) srv.kill(); } catch { /* ignore */ }
+    for (const d of [profile, dl, path.join(here, ".tmp-cli"), path.join(here, ".tmp-serve")]) {
       try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 浏览器还没放手；下次运行会先删 */ }
     }
   };
@@ -383,6 +385,35 @@ async function main() {
   const hubHtml = fs.readFileSync(path.join(T, ".evidence", "index.html"), "utf8");
   check("C34", "hub 生成总览页：列出用例、覆盖与封板状态", r.code === 0 && hubHtml.includes("命令行自测") && hubHtml.includes("封板自测") && hubHtml.includes('class="ok"'), `${r.out}（${hubHtml.length} 字节）`);
 
+  // ===== 控制台（serve）：批量查看、表单建用例（强制门槛同命令行）、默认选项 =====
+  const SROOT = path.join(here, ".tmp-serve");
+  const SPORT = await freePort();
+  srv = spawn(process.execPath, [TOOL, "serve", "--port", String(SPORT), "--root", SROOT, "--no-open"], { cwd: ROOT, stdio: "ignore" });
+  const api = async (method, p, body) => {
+    const hr = await fetch(`http://127.0.0.1:${SPORT}${p}`, { method, headers: body ? { "Content-Type": "application/json" } : undefined, body: body ? JSON.stringify(body) : undefined });
+    return { code: hr.status, d: await hr.json().catch(() => ({})) };
+  };
+  for (let i = 0; ; i++) {
+    try { if ((await fetch(`http://127.0.0.1:${SPORT}/api/chains`)).ok) break; } catch { /* 还没起来 */ }
+    if (i > 100) return console.error("控制台服务 10 秒内没起来");
+    await sleep(100);
+  }
+  r = await api("GET", "/api/chains");
+  check("C39", "serve 启动，初始列表为空", r.code === 200 && Array.isArray(r.d) && r.d.length === 0, JSON.stringify(r.d));
+  r = await api("POST", "/api/start", { title: "缺验收点" });
+  check("C40", "控制台建用例不填验收点 → 400（与命令行同门槛）", r.code === 400 && r.d.error.includes("验收点"), r.d.error);
+  r = await api("POST", "/api/start", { title: "服务自测链", claims: ["验收点甲", "验收点乙"], need: ["image"] });
+  const serveId = r.d.id;
+  check("C41", "控制台建用例：验收点自动编号存进 meta", r.code === 200 && r.d.claims.length === 2 && r.d.claims[0].id === "C1" && fs.existsSync(path.join(SROOT, ".evidence", serveId, "evidence.html")), JSON.stringify(r.d).slice(0, 120));
+  const page = await (await fetch(`http://127.0.0.1:${SPORT}/${serveId}/evidence.html`)).text();
+  check("C42", "控制台能直接打开产物的画布", page.includes("服务自测链") && page.includes("data"), `页面 ${page.length} 字节`);
+  r = await api("POST", "/api/finish", { id: serveId });
+  check("C43", "控制台封板：没有帧 → 409 并列出缺口", r.code === 409 && (r.d.badClaims || []).join() === "C1,C2", JSON.stringify(r.d));
+  await api("POST", "/api/config", { need: ["image", "text"], cols: 2 });
+  runTool(["start", "配置默认值生效", "--id", "cfgdef", "-c", "任意验收点"], { root: SROOT });
+  const cfgMeta = JSON.parse(fs.readFileSync(path.join(SROOT, ".evidence", "cfgdef", "meta.json"), "utf8"));
+  check("C44", "默认选项写进 config.json，CLI start 也使用", cfgMeta.need.join() === "image,text" && cfgMeta.cols === 2, JSON.stringify(cfgMeta.need) + " cols=" + cfgMeta.cols);
+
   // ===== 命令输出帧：ev run（直接记进自测记录本身）=====
   const own = () => fs.readFileSync(path.join(RUN, "evidence.jsonl"), "utf8").split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
   const runCmd = (cmdline, m, claim = "C2") => {
@@ -404,6 +435,15 @@ async function main() {
   check("C37", "run 长输出截断，完整内容留在 .txt", r.code === 0 && last.lines.length === 29 && last.lines.some((l) => l.includes("省略 72 行")) && fs.readFileSync(path.join(RUN, last.file), "utf8").trim().split("\n").length === 100, `画布上 ${last.lines.length} 行`);
   r = runTool(["run"]);
   check("C38", "run 不带命令退出码 1", r.code === 1, r.err.split("\n")[0]);
+
+  // ---- 控制台页面在真实浏览器里渲染：能列出刚才 API 建的链
+  await c.send("Page.navigate", { url: `http://127.0.0.1:${SPORT}/` });
+  await sleep(1200);
+  const uiState = await ev(`JSON.stringify({
+    title: document.title, rows: document.querySelectorAll("#list table tbody tr").length,
+    firstTitle: (document.querySelector("#list td a") || { textContent: "" }).textContent })`).then(JSON.parse);
+  ok = check("T21", "控制台页面：真实浏览器里列出用例", uiState.title === "EvidenceChain 控制台" && uiState.rows >= 1 && uiState.firstTitle === "服务自测链", JSON.stringify(uiState));
+  srv.kill();
 
   // ===== 把全部结果画成一页，截成最后一帧 =====
   const passed = results.filter((x) => x.pass).length;

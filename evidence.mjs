@@ -13,6 +13,7 @@
 //   node evidence.mjs finish                                             完整性校验 + 封板：验收点全覆盖、证据类型齐备才能通过
 //   node evidence.mjs build | open | list                                重新生成 / 打开 / 列出用例
 //   node evidence.mjs hub [--open]                                       生成全部用例的总览页 index.html（批量查看）
+//   node evidence.mjs serve [--port 7777] [--no-open]                    控制台（本地服务）：批量查看、表单建用例、默认选项设置
 //
 // 说明文字：「→」前是动作（画在箭头上），后是结果（写在图下）；以「!」开头 = 异常帧（标红）。
 //   菜单路径里的分隔用「›」，不要用「→」。例：-m "点击【保存】 → 提示保存成功，编号 SO-001"
@@ -36,8 +37,7 @@ const stamp = (d) => `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function fail(msg) {
-  console.error(msg);
-  process.exit(1);
+  throw new Error(msg);
 }
 
 function usage(msg) {
@@ -53,6 +53,7 @@ function usage(msg) {
   node evidence.mjs finish                                              完整性校验 + 封板
   node evidence.mjs build | open | list                                 重新生成 / 打开 / 列出用例
   node evidence.mjs hub [--open]                                        全部用例的总览页（批量查看）
+  node evidence.mjs serve [--port 7777] [--no-open]                     控制台（本地服务）：批量查看、表单建用例、默认选项设置
 通用参数：--root <根目录>（默认 ./，或环境变量 EVIDENCE_ROOT）；除 start 外可用 --run <用例目录> 指定用例。
 验收点：start 用 -c 登记清单（自动编号 C1、C2…）；之后每一帧都用 -c 挂靠（多个用逗号分隔），不挂靠的帧会被拒绝。
 证据类型：--need 声明这条链要求哪几类，默认 image（界面/实物截图）；text = 命令/数据输出。finish 时校验。
@@ -65,7 +66,7 @@ function usage(msg) {
 
 function parseArgs(argv) {
   const pos = [], flags = {};
-  const keyed = new Set(["-m", "--note", "--run", "--root", "--at", "--id", "--cols", "--cdp", "--target", "--wait", "--need", "--reason"]);
+  const keyed = new Set(["-m", "--note", "--run", "--root", "--at", "--id", "--cols", "--cdp", "--target", "--wait", "--need", "--reason", "--port"]);
   const put = (k, v) => {
     if (k === "mark") (flags.mark ||= []).push(v);
     else if (k === "c" || k === "claim") (flags.claim ||= []).push(v);
@@ -82,7 +83,8 @@ function parseArgs(argv) {
     } else if (a.startsWith("-") && a.includes("=")) {
       const [k, ...v] = a.replace(/^--?/, "").split("=");
       put(k, v.join("="));
-    } else if (a === "--full" || a === "--clear-marks" || a === "--open") flags[a.slice(2).replace(/-(\w)/g, (_, c) => c.toUpperCase())] = true;
+    } else if (a === "--full" || a === "--clear-marks" || a === "--open" || a === "--no-open")
+      flags[a.slice(2).replace(/-(\w)/g, (_, c) => c.toUpperCase())] = true;
     else pos.push(a);
   }
   if (flags.note) flags.m = flags.note;
@@ -133,6 +135,30 @@ function saveMeta(dir, meta) {
 }
 
 const NEED_TYPES = ["image", "text"];
+
+// 默认选项（控制台里设置，CLI 的 start 也会用它）：存 <根>/.evidence/config.json
+function readConfig(root) {
+  const f = path.join(evidenceDir(root), "config.json");
+  const fallback = { need: ["image"], cols: 0 };
+  if (!fs.existsSync(f)) return fallback;
+  try {
+    const cfg = JSON.parse(fs.readFileSync(f, "utf8"));
+    return { need: Array.isArray(cfg.need) && cfg.need.length ? cfg.need : fallback.need, cols: Number(cfg.cols) || 0 };
+  } catch {
+    return fallback;
+  }
+}
+
+function saveConfig(root, cfg) {
+  fs.mkdirSync(evidenceDir(root), { recursive: true });
+  const clean = {
+    need: (Array.isArray(cfg.need) ? cfg.need : String(cfg.need || "image").split(",")).map((s) => String(s).trim()).filter((n) => NEED_TYPES.includes(n)),
+    cols: Number(cfg.cols) || 0,
+  };
+  if (!clean.need.length) clean.need = ["image"];
+  fs.writeFileSync(path.join(evidenceDir(root), "config.json"), JSON.stringify(clean, null, 2));
+  return clean;
+}
 
 // 每帧必须挂靠验收点：把 -c 解析成编号并校验存在
 function claimFrom(flags, meta) {
@@ -350,16 +376,18 @@ async function cdpConnect({ cdp, target }) {
 function cmdStart({ pos, flags }) {
   const title = pos[0];
   if (!title) usage("start 需要用例名");
+  const root = rootDir(flags);
+  const cfg = readConfig(root);
   const texts = (flags.claim || []).flatMap((s) => String(s).split(",")).map((s) => s.trim()).filter(Boolean);
   if (!texts.length) fail("start 必须先登记验收点清单（审查者靠它对照证据）：-c \"验收点描述\"，可重复写多条");
-  const need = String(flags.need || "image").split(",").map((s) => s.trim()).filter(Boolean);
+  const need = String(flags.need || (cfg.need || ["image"]).join(",")).split(",").map((s) => s.trim()).filter(Boolean);
   const bad = need.filter((n) => !NEED_TYPES.includes(n));
   if (bad.length) fail(`--need 只支持 ${NEED_TYPES.join(" / ")}（image = 界面/实物截图，text = 命令/数据输出）：${bad.join("、")}`);
-  const base = evidenceDir(rootDir(flags));
+  const base = evidenceDir(root);
   const id = flags.id || stamp(new Date());
   const dir = path.join(base, id);
   if (fs.existsSync(dir)) fail(`用例目录已存在：${dir}`);
-  const cols = Number(flags.cols || 0);
+  const cols = Number(flags.cols || cfg.cols || 0);
   if (cols && !(Number.isInteger(cols) && cols > 0)) fail("--cols 必须是正整数");
   fs.mkdirSync(dir, { recursive: true });
   const claims = texts.map((text, i) => ({ id: `C${i + 1}`, text }));
@@ -443,34 +471,63 @@ function cmdRm({ pos, flags }) {
   console.log(`已删第 ${f.seq} 帧（${f.file}，原因：${flags.reason}），剩 ${frames.length} 帧`);
 }
 
-// 完整性校验 + 封板：验收点全覆盖、声明的证据类型齐备，才允许交付
-function cmdFinish({ flags }) {
-  const dir = flags.run ? path.resolve(flags.run) : currentRun(rootDir(flags));
+// 完整性校验 + 封板（CLI 与控制台共用）：验收点全覆盖、声明的证据类型齐备
+function finishChain(dir) {
   const meta = readMeta(dir);
-  if (meta.finishedAt) return fail(`这条链已在 ${meta.finishedAt} 封板，不用重复 finish`);
+  if (meta.finishedAt) return { ok: false, error: `这条链已在 ${meta.finishedAt} 封板，不用重复 finish` };
   const frames = readFrames(dir);
   const claims = meta.claims || [];
-  const hasImage = frames.some((f) => f.type !== "text");
-  const hasText = frames.some((f) => f.type === "text");
-  const typeHas = { image: hasImage, text: hasText };
+  const typeHas = {
+    image: frames.some((f) => f.type !== "text"),
+    text: frames.some((f) => f.type === "text"),
+  };
   const rows = claims.map((c) => {
     const hit = frames.filter((f) => (f.claims || []).includes(c.id)).map((f) => "#" + f.seq);
     return { ...c, hit, ok: hit.length > 0 };
   });
   const missingNeed = (meta.need || []).filter((n) => !typeHas[n]);
   const badClaims = rows.filter((r) => !r.ok);
-  console.log(`验收点（${rows.filter((r) => r.ok).length}/${rows.length} 已覆盖）：`);
-  for (const r of rows) console.log(`  ${r.ok ? "✓" : "✗"} ${r.id} ${r.text}${r.hit.length ? "  ← " + r.hit.join(" ") : "  ← 没有任何帧挂靠"}`);
-  console.log(`证据类型（要求 ${(meta.need || []).join(" + ") || "—"}）：image ${hasImage ? "✓" : "✗"}、text ${hasText ? "✓" : "✗"}；共 ${frames.length} 帧，其中异常 ${frames.filter((f) => f.abnormal).length} 帧${(meta.deletions || []).length ? `；删除记录 ${(meta.deletions || []).length} 条` : ""}`);
-  if (badClaims.length || missingNeed.length) {
-    if (badClaims.length) console.error(`未通过：${badClaims.map((r) => r.id).join("、")} 没有关联帧`);
-    if (missingNeed.length) console.error(`未通过：缺少要求的证据类型 ${missingNeed.join("、")}`);
+  const ok = !badClaims.length && !missingNeed.length;
+  if (ok) {
+    meta.finishedAt = fmt(new Date());
+    saveMeta(dir, meta);
+    build(dir);
+  }
+  return { ok, rows, missingNeed, badClaims, frames, meta, dir };
+}
+
+function cmdFinish({ flags }) {
+  const dir = flags.run ? path.resolve(flags.run) : currentRun(rootDir(flags));
+  const r = finishChain(dir);
+  console.log(`验收点（${r.rows.filter((x) => x.ok).length}/${r.rows.length} 已覆盖）：`);
+  for (const x of r.rows) console.log(`  ${x.ok ? "✓" : "✗"} ${x.id} ${x.text}${x.hit.length ? "  ← " + x.hit.join(" ") : "  ← 没有任何帧挂靠"}`);
+  const meta = r.meta;
+  console.log(`证据类型（要求 ${(meta.need || []).join(" + ") || "—"}）：image ${r.frames.some((f) => f.type !== "text") ? "✓" : "✗"}、text ${r.frames.some((f) => f.type === "text") ? "✓" : "✗"}；共 ${r.frames.length} 帧，其中异常 ${r.frames.filter((f) => f.abnormal).length} 帧${(meta.deletions || []).length ? `；删除记录 ${(meta.deletions || []).length} 条` : ""}`);
+  if (!r.ok) {
+    if (r.error) console.error(r.error);
+    if (r.badClaims.length) console.error(`未通过：${r.badClaims.map((x) => x.id).join("、")} 没有关联帧`);
+    if (r.missingNeed.length) console.error(`未通过：缺少要求的证据类型 ${r.missingNeed.join("、")}`);
     process.exit(1);
   }
-  meta.finishedAt = fmt(new Date());
-  saveMeta(dir, meta);
-  build(dir);
   console.log(`校验通过，已封板（此后不能再追加/删帧）：${path.join(dir, "evidence.html")}`);
+}
+
+// 控制台 / hub 共用的链列表数据
+function chainList(root) {
+  return listRuns(root).map(({ dir, meta }) => {
+    const frames = readFrames(dir);
+    const claims = meta.claims || [];
+    const types = [...new Set(frames.map((f) => f.type || "image"))];
+    return {
+      id: meta.id, title: meta.title, startedAt: meta.startedAt, finishedAt: meta.finishedAt || null,
+      frames: frames.length, abnormal: frames.filter((f) => f.abnormal).length,
+      claims: claims.map((c) => ({ id: c.id, text: c.text, covered: frames.some((f) => (f.claims || []).includes(c.id)) })),
+      covered: claims.filter((c) => frames.some((f) => (f.claims || []).includes(c.id))).length,
+      types, need: meta.need || [],
+      missingNeed: (meta.need || []).filter((n) => !types.includes(n)),
+      deletions: (meta.deletions || []).length,
+    };
+  });
 }
 
 function cmdBuild({ flags }) {                        // 查看器模板改了之后，不必重新 add
@@ -488,6 +545,201 @@ async function cmdRun({ flags }, cmdline) {           // 命令输出记成一�
   if (!note.result) note.result = `退出码 ${res.code}，用时 ${dur}`;
   if (res.code !== 0) note.abnormal = true;           // 退出码非 0 = 异常帧
   addTextFrame(dir, { cmd: cmdline, ...res }, note, claims);
+}
+
+// EvidenceChain 控制台：本地服务（只绑 127.0.0.1），批量查看产物、表单新建用例、默认选项设置
+const CONSOLE_HTML = `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EvidenceChain 控制台</title>
+<style>
+  body{margin:0;padding:30px 40px 60px;background:#F1F3F6;color:#1F2329;font:14px/1.6 "Microsoft YaHei","Segoe UI",sans-serif}
+  h1{font-size:20px;margin:0 0 2px} h2{font-size:16px;margin:26px 0 10px}
+  .sub{color:#868C96;margin:0 0 20px}
+  table{border-collapse:collapse;width:100%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.08)}
+  th,td{border:1px solid #E1E4E9;padding:8px 12px;text-align:left;vertical-align:top;font-size:13px}
+  th{background:#F3F5F8;color:#555;white-space:nowrap}
+  td a{color:#1F4FD8;font-weight:700;text-decoration:none}
+  td a:hover{text-decoration:underline}
+  .id{display:block;color:#98A0AB;font-size:12px;margin-top:2px}
+  .n{font-variant-numeric:tabular-nums;text-align:center}
+  .ok{color:#1D7A35;font-weight:700}.warn{color:#9A5B00}.bad{color:#B42318;font-weight:700}
+  form{background:#fff;border:1px solid #E1E4E9;padding:16px 18px;box-shadow:0 1px 4px rgba(0,0,0,.06);max-width:760px}
+  label{display:block;margin:10px 0 4px;color:#555;font-size:13px}
+  input[type=text],textarea,input[type=number]{width:100%;box-sizing:border-box;border:1px solid #C6CBD3;border-radius:4px;padding:6px 9px;font:13px/1.5 inherit-font,"Microsoft YaHei",sans-serif}
+  textarea{min-height:72px;resize:vertical}
+  .row{display:flex;gap:18px;align-items:center;margin-top:10px;flex-wrap:wrap}
+  button{padding:7px 18px;border:1px solid #2F6BFF;border-radius:4px;background:#2F6BFF;color:#fff;font-size:13px;cursor:pointer}
+  button:hover{background:#255CCF}
+  button.minor{background:#fff;color:#333;border-color:#C6CBD3}
+  .msg{margin:10px 0 0;font-size:13px;min-height:18px}
+  .msg.ok{color:#1D7A35}.msg.bad{color:#B42318}
+  .cb{display:inline-flex;align-items:center;gap:5px;margin-right:14px;font-size:13px}
+  .cb input{width:auto}
+  .claims td{font-size:12px;color:#5B616B}
+</style></head><body>
+<h1>EvidenceChain 控制台</h1>
+<p class="sub">仅本机可访问 · 数据目录见服务启动时的 --root · 画布文件在 .evidence/&lt;用例&gt;/evidence.html</p>
+
+<h2>用例列表 <button class="minor" id="refresh" style="vertical-align:2px">刷新</button></h2>
+<div id="list"></div>
+
+<h2>新建用例（强制门槛与命令行完全一致：不填验收点会被拒绝）</h2>
+<form id="f">
+  <label>用例名 *</label><input type="text" id="f-title" placeholder="如：销售订单审核">
+  <label>验收点 *（一行一条，自动编号 C1、C2…）</label>
+  <textarea id="f-claims" placeholder="订单创建成功&#10;库存扣减正确"></textarea>
+  <label>必需证据类型</label>
+  <span class="cb"><input type="checkbox" id="f-image" value="image" checked>image（界面/实物截图）</span>
+  <span class="cb"><input type="checkbox" id="f-text" value="text">text（命令/数据输出）</span>
+  <div class="row"><label style="margin:0">用例 ID（可选）</label><input type="text" id="f-id" style="width:180px">
+  <label style="margin:0">列数（可选）</label><input type="number" id="f-cols" style="width:90px" min="1"></div>
+  <div class="row"><button type="submit">创建用例</button><span class="msg" id="f-msg"></span></div>
+</form>
+
+<h2>默认选项（对之后新建的用例生效，命令行 start 也使用）</h2>
+<form id="cfg">
+  <label>默认必需证据类型</label>
+  <span class="cb"><input type="checkbox" id="c-image" value="image">image（界面/实物截图）</span>
+  <span class="cb"><input type="checkbox" id="c-text" value="text">text（命令/数据输出）</span>
+  <label>默认列数（0 = 自动）</label><input type="number" id="c-cols" style="width:90px" min="0">
+  <div class="row"><button type="submit">保存设置</button><span class="msg" id="c-msg"></span></div>
+</form>
+
+<script>
+var $ = function (id) { return document.getElementById(id); };
+var esc = function (s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;"); };
+async function j(post, url, body) {
+  const r = await fetch(url, post ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : undefined);
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.error || d.message || ("HTTP " + r.status));
+  return d;
+}
+function status(r) {
+  if (r.finishedAt) return '<span class="ok">已封板 ' + esc(r.finishedAt.slice(5)) + "</span>";
+  if (r.missingNeed.length) return '<span class="bad">缺证据类型 ' + esc(r.missingNeed.join("+")) + "</span>";
+  if (r.covered < r.claims.length) return '<span class="bad">验收点缺 ' + (r.claims.length - r.covered) + " 条</span>";
+  return '<span class="warn">未封板</span>';
+}
+async function load() {
+  const chains = await j(false, "/api/chains");
+  const rows = chains.map(function (r) {
+    const claims = r.claims.map(function (c) {
+      return "<div class='claims'>" + (c.covered ? "✓ " : "<span class='bad'>✗ </span>") + esc(c.id) + " " + esc(c.text) + "</div>";
+    }).join("");
+    const fin = r.finishedAt ? "" : '<button class="minor" data-finish="' + esc(r.id) + '">封板（finish）</button>';
+    return "<tr><td><a href='/" + esc(r.id) + "/evidence.html'>" + esc(r.title) + "</a><span class='id'>" + esc(r.id) + "</span>" + claims + "</td>" +
+      "<td>" + esc(r.startedAt.slice(0, 16)) + "</td><td class='n'>" + r.frames + "</td>" +
+      "<td class='n'>" + (r.abnormal ? "<span class='bad'>! " + r.abnormal + "</span>" : "0") + "</td>" +
+      "<td class='n'>" + r.covered + "/" + r.claims.length + "</td><td>" + esc(r.types.join("+") || "—") + "</td>" +
+      "<td>" + status(r) + "</td><td><a href='/" + esc(r.id) + "/evidence.html'>打开画布</a> " + fin + "</td></tr>";
+  }).join("");
+  $("list").innerHTML = chains.length
+    ? "<table><thead><tr><th>用例（含验收点）</th><th>开始时间</th><th>帧数</th><th>异常</th><th>验收点</th><th>证据类型</th><th>状态</th><th>操作</th></tr></thead><tbody>" + rows + "</tbody></table>"
+    : "<p class='sub'>还没有用例——用下面的表单创建第一条。</p>";
+  document.querySelectorAll("button[data-finish]").forEach(function (b) {
+    b.onclick = async function () {
+      b.disabled = true;
+      try { await j(true, "/api/finish", { id: b.getAttribute("data-finish") }); await load(); }
+      catch (e) { alert("封板失败：" + e.message); b.disabled = false; }
+    };
+  });
+}
+async function loadConfig() {
+  const cfg = await j(false, "/api/config");
+  $("c-image").checked = cfg.need.indexOf("image") >= 0;
+  $("c-text").checked = cfg.need.indexOf("text") >= 0;
+  $("c-cols").value = cfg.cols || 0;
+  $("f-image").checked = cfg.need.indexOf("image") >= 0;
+  $("f-text").checked = cfg.need.indexOf("text") >= 0;
+}
+$("f").onsubmit = async function (e) {
+  e.preventDefault();
+  const m = $("f-msg");
+  m.className = "msg";
+  const claims = $("f-claims").value.split("\\n").map(function (x) { return x.trim(); }).filter(Boolean);
+  const need = ["f-image", "f-text"].filter(function (id) { return $(id).checked; }).map(function (id) { return $(id).value; });
+  try {
+    const r = await j(true, "/api/start", { title: $("f-title").value.trim(), claims: claims, need: need, id: $("f-id").value.trim(), cols: Number($("f-cols").value) || 0 });
+    m.className = "msg ok";
+    m.textContent = "已创建 " + r.id + "（验收点 " + r.claims.map(function (c) { return c.id; }).join("、") + "）";
+    $("f-title").value = ""; $("f-claims").value = ""; $("f-id").value = ""; $("f-cols").value = "";
+    await load();
+  } catch (err) { m.className = "msg bad"; m.textContent = "创建被拒：" + err.message; }
+};
+$("cfg").onsubmit = async function (e) {
+  e.preventDefault();
+  const m = $("c-msg");
+  const need = ["c-image", "c-text"].filter(function (id) { return $(id).checked; }).map(function (id) { return $(id).value; });
+  try {
+    const cfg = await j(true, "/api/config", { need: need, cols: Number($("c-cols").value) || 0 });
+    m.className = "msg ok";
+    m.textContent = "已保存：默认需要 " + cfg.need.join(" + ") + "，列数 " + (cfg.cols || "自动");
+  } catch (err) { m.className = "msg bad"; m.textContent = err.message; }
+};
+$("refresh").onclick = load;
+load();
+loadConfig();
+</script></body></html>`;
+
+async function cmdServe({ flags }) {
+  const root = rootDir(flags);
+  const port = Number(flags.port || process.env.EVIDENCE_PORT || 7777);
+  const http = await import("node:http");
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, "http://127.0.0.1");
+    const json = (code, obj) => { res.writeHead(code, { "Content-Type": "application/json; charset=utf-8" }); res.end(JSON.stringify(obj)); };
+    const readBody = () => new Promise((ok, no) => {
+      let b = "";
+      req.on("data", (d) => (b += d));
+      req.on("end", () => { try { ok(b ? JSON.parse(b) : {}); } catch { no(new Error("请求体不是合法 JSON")); } });
+    });
+    try {
+      if (req.method === "GET" && url.pathname === "/") {
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        return res.end(CONSOLE_HTML);
+      }
+      if (req.method === "GET" && url.pathname === "/api/chains") return json(200, chainList(root));
+      if (req.method === "GET" && url.pathname === "/api/config") return json(200, readConfig(root));
+      if (req.method === "POST" && url.pathname === "/api/config") {
+        const b = await readBody();
+        return json(200, saveConfig(root, b));
+      }
+      if (req.method === "POST" && url.pathname === "/api/start") {
+        const b = await readBody();
+        if (!b.title || !String(b.title).trim()) return json(400, { error: "缺少用例名" });
+        cmdStart({ pos: [String(b.title).trim()], flags: { root, claim: Array.isArray(b.claims) ? b.claims : [], need: Array.isArray(b.need) ? b.need.join(",") : undefined, id: b.id || undefined, cols: b.cols || undefined } });
+        const meta = readMeta(path.join(evidenceDir(root), b.id || stamp(new Date())));
+        return json(200, { ok: true, id: meta.id, claims: meta.claims, need: meta.need });
+      }
+      if (req.method === "POST" && url.pathname === "/api/finish") {
+        const b = await readBody();
+        if (!b.id || !/^[\w-]+$/.test(b.id)) return json(400, { error: "缺少用例 id" });
+        if (!fs.existsSync(path.join(evidenceDir(root), b.id, "meta.json"))) return json(404, { error: "没有这个用例" });
+        const r = finishChain(path.join(evidenceDir(root), b.id));
+        return json(r.ok ? 200 : 409, r.ok ? { ok: true, finishedAt: r.meta.finishedAt } : { ok: false, error: r.error, missingNeed: r.missingNeed, badClaims: r.badClaims.map((x) => x.id) });
+      }
+      const m = url.pathname.match(/^\/([\w-]+)\/([\/\w.-]+)$/);          // 静态产物：/:id/evidence.html 等
+      if (req.method === "GET" && m) {
+        const file = path.join(evidenceDir(root), m[1], m[2]);
+        if (fs.existsSync(file) && fs.statSync(file).isFile()) {
+          const ext = path.extname(file).toLowerCase();
+          const mime = { ".html": "text/html", ".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml", ".txt": "text/plain", ".json": "application/json" }[ext] || "application/octet-stream";
+          res.writeHead(200, { "Content-Type": mime + "; charset=utf-8" });
+          return res.end(fs.readFileSync(file));
+        }
+        return json(404, { error: "没有这个文件" });
+      }
+      json(404, { error: "没有这个接口" });
+    } catch (e) {
+      try { json(400, { error: String(e.message || e) }); } catch { /* 响应头已发出 */ }
+    }
+  });
+  server.listen(port, "127.0.0.1", () => {
+    const url = `http://127.0.0.1:${port}/`;
+    console.log(`EvidenceChain 控制台：${url}`);
+    console.log(`数据目录：${root}（仅本机可访问；Ctrl+C 停止）`);
+    if (!flags.noOpen) openHtml(url);
+  });
 }
 
 function cmdOpen({ flags }) {
@@ -508,26 +760,17 @@ function openHtml(html) {
 function cmdHub({ flags }) {
   const root = rootDir(flags);
   const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
-  const all = listRuns(root).map(({ dir, meta }) => {
-    const frames = readFrames(dir);
-    const claims = meta.claims || [];
-    const covered = claims.filter((c) => frames.some((f) => (f.claims || []).includes(c.id))).length;
-    const types = new Set(frames.map((f) => f.type || "image"));
-    const missingNeed = (meta.need || []).filter((n) => !types.has(n));
-    return { id: meta.id, title: meta.title, startedAt: meta.startedAt, finishedAt: meta.finishedAt,
-      frames: frames.length, abnormal: frames.filter((f) => f.abnormal).length,
-      covered, claims: claims.length, types: [...types].join("+") || "—", missingNeed };
-  });
   const status = (r) =>
     r.finishedAt ? `<span class="ok">已封板 ${esc(r.finishedAt.slice(5))}</span>`
     : r.missingNeed.length ? `<span class="bad">缺证据类型</span>`
-    : r.covered < r.claims ? `<span class="bad">验收点缺 ${r.claims - r.covered} 条</span>`
+    : r.covered < r.claims.length ? `<span class="bad">验收点缺 ${r.claims.length - r.covered} 条</span>`
     : '<span class="warn">未封板</span>';
+  const all = chainList(root);
   const rows = all.map((r) => `    <tr>
       <td><a href="${r.id}/evidence.html">${esc(r.title)}</a><span class="id">${esc(r.id)}</span></td>
       <td>${esc(r.startedAt.slice(0, 16))}</td><td class="n">${r.frames}</td>
       <td class="n">${r.abnormal ? `<span class="bad">! ${r.abnormal}</span>` : "0"}</td>
-      <td class="n">${r.covered}/${r.claims}</td><td>${esc(r.types)}</td><td>${status(r)}</td>
+      <td class="n">${r.covered}/${r.claims.length}</td><td>${esc(r.types.join("+")) || "—"}</td><td>${status(r)}</td>
     </tr>`).join("\n");
   const html = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>EvidenceChain 用例总览</title>
@@ -572,14 +815,21 @@ function cmdList({ flags }) {
 
 function main() {
   const [cmd, ...rest] = process.argv.slice(2);
-  const commands = { start: cmdStart, add: cmdAdd, shot: cmdShot, edit: cmdEdit, rm: cmdRm, finish: cmdFinish, build: cmdBuild, open: cmdOpen, hub: cmdHub, list: cmdList };
+  const commands = { start: cmdStart, add: cmdAdd, shot: cmdShot, edit: cmdEdit, rm: cmdRm, finish: cmdFinish, build: cmdBuild, open: cmdOpen, hub: cmdHub, serve: cmdServe, list: cmdList };
   if (cmd === "run") {                                // 「--」之后整段都是要执行的命令，不再当工具的参数解析
     const i = rest.indexOf("--");
     if (i < 0 || i === rest.length - 1) usage('run 用法：node evidence.mjs run [-m "<动作 → 结果>"] [--timeout 毫秒] -- <命令>');
     return cmdRun(parseArgs(rest.slice(0, i)), rest.slice(i + 1).join(" "));
   }
   if (!commands[cmd] || rest.includes("-h") || rest.includes("--help")) usage(cmd && commands[cmd] ? "" : cmd ? `未知命令：${cmd}` : "");
-  return Promise.resolve(commands[cmd](parseArgs(rest))).catch((e) => fail(e.message));
+  try {
+    const r = commands[cmd](parseArgs(rest));
+    if (r && typeof r.catch === "function") r.catch((e) => { console.error(String(e.message || e)); process.exit(1); });
+    return r;
+  } catch (e) {
+    console.error(String(e.message || e));
+    process.exit(1);
+  }
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]).toLowerCase() === fileURLToPath(import.meta.url).toLowerCase();
