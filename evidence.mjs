@@ -2,14 +2,17 @@
 // evidence —— 把一个测试用例的关键步骤截图，按先后顺序串成一张可缩放的流程画布（单个 HTML 文件）。
 // 给 AI 用：每做完一个关键步骤，截一张图、写一句「动作 → 结果」交给它；审查者打开 evidence.html 一屏看完整个过程。
 //
-//   node evidence.mjs start <用例名> [--id <目录名>] [--cols <列数>]        开始一个用例
-//   node evidence.mjs add <图片路径|-> -m "<动作 → 结果>" [--at <时间>]    追加一帧（- 表示从 stdin 读图片字节）
-//   node evidence.mjs shot -m "<动作 → 结果>" [--cdp <端口>] [--target <关键字>] [--full]
-//                                                                        现场截屏并追加：截调试端口里浏览器的当前页
-//   node evidence.mjs edit <序号> [-m "<…>"] [--mark …] [--clear-marks]    改说明 / 标注
-//   node evidence.mjs rm <序号>                                             删一帧，后面的序号自动前移
-//   node evidence.mjs run [-m "<动作 → 结果>"] -- <命令>                    执行命令，输出记成一帧（编译 / 部署 / 查库这类没有界面的步骤）
-//   node evidence.mjs build | open | list                                   重新生成 / 打开 / 列出用例
+//   node evidence.mjs start <用例名> -c "<验收点>" [-c …] [--need image,text] [--id <目录名>] [--cols <列数>]
+//                                                                    开始一个用例：必须先登记验收点清单；--need 声明必需证据类型（默认 image）
+//   node evidence.mjs add <图片路径|-> -c <编号> -m "<动作 → 结果>" [--at <时间>]   追加一帧；必须挂靠验收点
+//   node evidence.mjs shot -c <编号> -m "<动作 → 结果>" [--cdp <端口>] [--target <关键字>] [--full]
+//                                                                    现场截屏并追加：截调试端口里浏览器的当前页
+//   node evidence.mjs edit <序号> [-m "<…>"] [--mark …] [--clear-marks]  改说明 / 标注（封板后不能改异常标记和标注）
+//   node evidence.mjs rm <序号> --reason "<原因>"                        删一帧（异常帧禁止删；删帧要给原因）
+//   node evidence.mjs run -c <编号> [-m "<动作 → 结果>"] -- <命令>        执行命令，输出记成一帧（退出码非 0 自动标红）
+//   node evidence.mjs finish                                             完整性校验 + 封板：验收点全覆盖、证据类型齐备才能通过
+//   node evidence.mjs build | open | list                                重新生成 / 打开 / 列出用例
+//   node evidence.mjs hub [--open]                                       生成全部用例的总览页 index.html（批量查看）
 //
 // 说明文字：「→」前是动作（画在箭头上），后是结果（写在图下）；以「!」开头 = 异常帧（标红）。
 //   菜单路径里的分隔用「›」，不要用「→」。例：-m "点击【保存】 → 提示保存成功，编号 SO-001"
@@ -40,15 +43,19 @@ function fail(msg) {
 function usage(msg) {
   if (msg) console.error(msg + "\n");
   console.error(`用法：
-  node evidence.mjs start <用例名> [--id <目录名>] [--cols <列数>]       开始一个用例
-  node evidence.mjs add <图片路径|-> -m "<动作 → 结果>" [--at <时间>]   追加一帧（- 表示从 stdin 读图片）
-  node evidence.mjs shot -m "<动作 → 结果>" [--cdp <端口>] [--target <关键字>] [--full]
+  node evidence.mjs start <用例名> -c "<验收点>" [-c …] [--need image,text]   开始一个用例，必须先登记验收点清单
+  node evidence.mjs add <图片路径|-> -c <编号> -m "<动作 → 结果>" [--at <时间>]   追加一帧，必须挂靠验收点
+  node evidence.mjs shot -c <编号> -m "<动作 → 结果>" [--cdp <端口>] [--target <关键字>] [--full]
                                                                    现场截屏并追加（截调试端口里浏览器的当前页）
   node evidence.mjs edit <序号> [-m "<…>"] [--mark …] [--clear-marks]   改说明 / 标注
-  node evidence.mjs rm <序号>                                            删一帧，后面的序号自动前移
-  node evidence.mjs run [-m "<动作 → 结果>"] -- <命令>                    执行命令，输出记成一帧（退出码非 0 自动标红）
-  node evidence.mjs build | open | list                                  重新生成 / 打开 / 列出用例
+  node evidence.mjs rm <序号> --reason "<原因>"                          删一帧（异常帧禁止删）
+  node evidence.mjs run -c <编号> [-m "<动作 → 结果>"] -- <命令>          执行命令，输出记成一帧（退出码非 0 自动标红）
+  node evidence.mjs finish                                              完整性校验 + 封板
+  node evidence.mjs build | open | list                                 重新生成 / 打开 / 列出用例
+  node evidence.mjs hub [--open]                                        全部用例的总览页（批量查看）
 通用参数：--root <根目录>（默认 ./，或环境变量 EVIDENCE_ROOT）；除 start 外可用 --run <用例目录> 指定用例。
+验收点：start 用 -c 登记清单（自动编号 C1、C2…）；之后每一帧都用 -c 挂靠（多个用逗号分隔），不挂靠的帧会被拒绝。
+证据类型：--need 声明这条链要求哪几类，默认 image（界面/实物截图）；text = 命令/数据输出。finish 时校验。
 说明文字：「→」前是动作（画在箭头上），后是结果（写在图下）；以「!」开头 = 异常帧。菜单路径用「›」分隔。
 标注：--mark x,y,w,h[=说明]，坐标为截图像素（左上角原点），可重复写多个。`);
   process.exit(1);
@@ -58,11 +65,15 @@ function usage(msg) {
 
 function parseArgs(argv) {
   const pos = [], flags = {};
-  const keyed = new Set(["-m", "--note", "--run", "--root", "--at", "--id", "--cols", "--cdp", "--target", "--wait"]);
-  const put = (k, v) => (k === "mark" ? (flags.mark ||= []).push(v) : (flags[k] = v));
+  const keyed = new Set(["-m", "--note", "--run", "--root", "--at", "--id", "--cols", "--cdp", "--target", "--wait", "--need", "--reason"]);
+  const put = (k, v) => {
+    if (k === "mark") (flags.mark ||= []).push(v);
+    else if (k === "c" || k === "claim") (flags.claim ||= []).push(v);
+    else flags[k] = v;
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (keyed.has(a)) {
+    if (keyed.has(a) || a === "-c" || a === "--claim") {
       if (i + 1 >= argv.length) usage(`参数 ${a} 缺少取值`);
       put(a.replace(/^--?/, ""), argv[++i]);
     } else if (a === "--mark") {
@@ -71,7 +82,7 @@ function parseArgs(argv) {
     } else if (a.startsWith("-") && a.includes("=")) {
       const [k, ...v] = a.replace(/^--?/, "").split("=");
       put(k, v.join("="));
-    } else if (a === "--full" || a === "--clear-marks") flags[a.slice(2).replace(/-(\w)/g, (_, c) => c.toUpperCase())] = true;
+    } else if (a === "--full" || a === "--clear-marks" || a === "--open") flags[a.slice(2).replace(/-(\w)/g, (_, c) => c.toUpperCase())] = true;
     else pos.push(a);
   }
   if (flags.note) flags.m = flags.note;
@@ -109,6 +120,35 @@ function noteFrom(flags, cmd) {
 
 function checkAt(flags) {
   if (flags.at && !DATE_RE.test(flags.at)) fail(`--at 格式应为 YYYY-MM-DD HH:mm:ss（收到：${flags.at}）`);
+}
+
+/* ---------- meta / 验收点 / 封板 ---------- */
+
+function readMeta(dir) {
+  return JSON.parse(fs.readFileSync(path.join(dir, "meta.json"), "utf8"));
+}
+
+function saveMeta(dir, meta) {
+  fs.writeFileSync(path.join(dir, "meta.json"), JSON.stringify(meta, null, 2));
+}
+
+const NEED_TYPES = ["image", "text"];
+
+// 每帧必须挂靠验收点：把 -c 解析成编号并校验存在
+function claimFrom(flags, meta) {
+  const ids = [...new Set((flags.claim || []).flatMap((s) => String(s).split(",")).map((s) => s.trim()).filter(Boolean))];
+  if (!ids.length) fail("每帧必须挂靠验收点：加 -c <编号>（如 -c C1，多个用逗号分隔 C1,C2）");
+  const known = new Set((meta.claims || []).map((c) => c.id));
+  const bad = ids.filter((id) => !known.has(id));
+  if (bad.length) fail(`验收点 ${bad.join("、")} 不存在。这条链登记的是：${(meta.claims || []).map((c) => `${c.id} ${c.text}`).join("；")}`);
+  return ids;
+}
+
+// 封板之后不允许再改动链本身（规范 2.1：追加式；补验证请开新链）
+function ensureOpen(dir) {
+  const meta = readMeta(dir);
+  if (meta.finishedAt) fail(`这条链已在 ${meta.finishedAt} 封板，不能再追加或删除帧。需要补验证就开一条新链`);
+  return meta;
 }
 
 /* ---------- 存储 ---------- */
@@ -194,11 +234,12 @@ function addFrame(dir, buf, note, extra) {
   const seq = frames.length + 1;
   const file = `${String(seq).padStart(3, "0")}.${sniff(buf).ext}`;
   fs.writeFileSync(path.join(dir, file), buf);
-  frames.push({ seq, file, at: fmt(new Date()), ...note, ...(extra.marks?.length ? { marks: extra.marks } : {}), ...(extra.at ? { at: extra.at } : {}) });
+  frames.push({ seq, file, at: fmt(new Date()), claims: extra.claims, ...note,
+    ...(extra.marks?.length ? { marks: extra.marks } : {}), ...(extra.at ? { at: extra.at } : {}) });
   fs.writeFileSync(frameFile(dir), frames.map((f) => JSON.stringify(f)).join("\n") + "\n");
   build(dir);
   const size = pngSize(buf);
-  console.log(`[${seq}] ${file}${size ? `  ${size[0]}×${size[1]}` : ""}  ${note.abnormal ? "!" : ""}${note.action ? note.action + " → " : ""}${note.result}`);
+  console.log(`[${seq}] ${file}${size ? `  ${size[0]}×${size[1]}` : ""}  [${extra.claims.join(",")}]  ${note.abnormal ? "!" : ""}${note.action ? note.action + " → " : ""}${note.result}`);
 }
 
 /* ---------- 文本帧：命令输出 ---------- */
@@ -230,7 +271,7 @@ function runCommand(cmdline, timeoutMs) {
   });
 }
 
-function addTextFrame(dir, { cmd, text, code, ms }, note) {
+function addTextFrame(dir, { cmd, text, code, ms }, note, claims) {
   const frames = readFrames(dir);
   const seq = frames.length + 1;
   const file = `${String(seq).padStart(3, "0")}.txt`;
@@ -240,10 +281,10 @@ function addTextFrame(dir, { cmd, text, code, ms }, note) {
   const skipped = all.length - TEXT.head - TEXT.tail;
   const lines = (skipped > 0 ? [...all.slice(0, TEXT.head), `…（中间省略 ${skipped} 行，完整输出见 ${file}）`, ...all.slice(-TEXT.tail)] : all)
     .map((l) => (l.length > TEXT.maxLine ? l.slice(0, TEXT.maxLine) + "…" : l));
-  frames.push({ seq, file, at: fmt(new Date()), ...note, type: "text", cmd, exitCode: code, ms, w: TEXT.width, h: 64 + lines.length * TEXT.lineH, lines });
+  frames.push({ seq, file, at: fmt(new Date()), claims, ...note, type: "text", cmd, exitCode: code, ms, w: TEXT.width, h: 64 + lines.length * TEXT.lineH, lines });
   fs.writeFileSync(frameFile(dir), frames.map((f) => JSON.stringify(f)).join("\n") + "\n");
   build(dir);
-  console.log(`[${seq}] ${file}  ${lines.length} 行  退出码 ${code}  ${note.abnormal ? "!" : ""}${note.action ? note.action + " → " : ""}${note.result}`);
+  console.log(`[${seq}] ${file}  ${lines.length} 行  退出码 ${code}  [${claims.join(",")}]  ${note.abnormal ? "!" : ""}${note.action ? note.action + " → " : ""}${note.result}`);
 }
 
 /* ---------- 浏览器 ---------- */
@@ -309,6 +350,11 @@ async function cdpConnect({ cdp, target }) {
 function cmdStart({ pos, flags }) {
   const title = pos[0];
   if (!title) usage("start 需要用例名");
+  const texts = (flags.claim || []).flatMap((s) => String(s).split(",")).map((s) => s.trim()).filter(Boolean);
+  if (!texts.length) fail("start 必须先登记验收点清单（审查者靠它对照证据）：-c \"验收点描述\"，可重复写多条");
+  const need = String(flags.need || "image").split(",").map((s) => s.trim()).filter(Boolean);
+  const bad = need.filter((n) => !NEED_TYPES.includes(n));
+  if (bad.length) fail(`--need 只支持 ${NEED_TYPES.join(" / ")}（image = 界面/实物截图，text = 命令/数据输出）：${bad.join("、")}`);
   const base = evidenceDir(rootDir(flags));
   const id = flags.id || stamp(new Date());
   const dir = path.join(base, id);
@@ -316,26 +362,32 @@ function cmdStart({ pos, flags }) {
   const cols = Number(flags.cols || 0);
   if (cols && !(Number.isInteger(cols) && cols > 0)) fail("--cols 必须是正整数");
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, "meta.json"), JSON.stringify({ id, title, startedAt: fmt(new Date()), cols }, null, 2));
+  const claims = texts.map((text, i) => ({ id: `C${i + 1}`, text }));
+  fs.writeFileSync(path.join(dir, "meta.json"), JSON.stringify({ id, title, startedAt: fmt(new Date()), cols, need, claims }, null, 2));
   fs.writeFileSync(frameFile(dir), "");
   fs.writeFileSync(path.join(base, ".current"), id);
   build(dir);
   console.log(`已开始用例「${title}」：${dir}`);
+  console.log(`验收点：${claims.map((c) => `${c.id} ${c.text}`).join("；")}  必需证据：${need.join(" + ")}`);
 }
 
 function cmdAdd({ pos, flags }) {
   const src = pos[0];
-  if (!src) usage('add 用法：node evidence.mjs add <图片路径|-> -m "<动作 → 结果>" [--at "YYYY-MM-DD HH:mm:ss"]');
+  if (!src) usage('add 用法：node evidence.mjs add <图片路径|-> -c <编号> -m "<动作 → 结果>" [--at "YYYY-MM-DD HH:mm:ss"]');
   const dir = flags.run ? path.resolve(flags.run) : currentRun(rootDir(flags));
+  const meta = ensureOpen(dir);
   const note = noteFrom(flags, "add");
+  const claims = claimFrom(flags, meta);
   checkAt(flags);
   const buf = src === "-" ? fs.readFileSync(0) : fs.readFileSync(src);
-  addFrame(dir, buf, note, { at: flags.at, marks: parseMarks(flags.mark) });
+  addFrame(dir, buf, note, { at: flags.at, marks: parseMarks(flags.mark), claims });
 }
 
 async function cmdShot({ flags }) {
   const dir = flags.run ? path.resolve(flags.run) : currentRun(rootDir(flags));
+  const meta = ensureOpen(dir);
   const note = noteFrom(flags, "shot");
+  const claims = claimFrom(flags, meta);
   if (flags.wait) await sleep(Number(flags.wait) || 0);
   const c = await cdpConnect({ cdp: flags.cdp || process.env.EVIDENCE_CDP || "9222", target: flags.target });
   let buf;
@@ -351,15 +403,21 @@ async function cmdShot({ flags }) {
   } finally {
     c.close();
   }
-  addFrame(dir, buf, note, { marks: parseMarks(flags.mark) });
+  addFrame(dir, buf, note, { marks: parseMarks(flags.mark), claims });
 }
 
 function cmdEdit({ pos, flags }) {
   const dir = flags.run ? path.resolve(flags.run) : currentRun(rootDir(flags));
+  const meta = readMeta(dir);
   const frames = readFrames(dir);
   const f = frames.find((x) => x.seq === Number(pos[0]));
   if (!f) fail(`没有第 ${pos[0] || "?"} 帧（共 ${frames.length} 帧）`);
-  if (flags.m) Object.assign(f, noteFrom(flags, "edit"));
+  const note = flags.m ? noteFrom(flags, "edit") : null;
+  if (meta.finishedAt) {
+    if (note && note.abnormal !== f.abnormal) fail("已封板的链不允许改异常标记（规范 2.3：例外必须保留）");
+    if (flags.mark || flags.clearMarks) fail("已封板的链不允许改标注；需要补标注就开一条新链");
+  }
+  if (note) Object.assign(f, note);
   checkAt(flags);
   if (flags.at) f.at = flags.at;
   if (flags.mark) f.marks = parseMarks(flags.mark);
@@ -371,13 +429,48 @@ function cmdEdit({ pos, flags }) {
 
 function cmdRm({ pos, flags }) {
   const dir = flags.run ? path.resolve(flags.run) : currentRun(rootDir(flags));
+  const meta = ensureOpen(dir);
   const frames = readFrames(dir);
   const f = frames.find((x) => x.seq === Number(pos[0]));
   if (!f) fail(`没有第 ${pos[0] || "?"} 帧（共 ${frames.length} 帧）`);
+  if (f.abnormal) fail(`第 ${f.seq} 帧是异常帧，不能删（规范 2.3：例外必须保留）。它记录的失败和正常步骤一样是证据`);
+  if (!flags.reason) fail('删帧必须说明原因：--reason "误采集"');
+  meta.deletions = [...(meta.deletions || []), { seq: f.seq, action: f.action, result: f.result, reason: flags.reason, at: fmt(new Date()) }];
+  saveMeta(dir, meta);
   frames.splice(frames.indexOf(f), 1);
   saveFrames(dir, frames);
   build(dir);
-  console.log(`已删第 ${f.seq} 帧（${f.file}），剩 ${frames.length} 帧`);
+  console.log(`已删第 ${f.seq} 帧（${f.file}，原因：${flags.reason}），剩 ${frames.length} 帧`);
+}
+
+// 完整性校验 + 封板：验收点全覆盖、声明的证据类型齐备，才允许交付
+function cmdFinish({ flags }) {
+  const dir = flags.run ? path.resolve(flags.run) : currentRun(rootDir(flags));
+  const meta = readMeta(dir);
+  if (meta.finishedAt) return fail(`这条链已在 ${meta.finishedAt} 封板，不用重复 finish`);
+  const frames = readFrames(dir);
+  const claims = meta.claims || [];
+  const hasImage = frames.some((f) => f.type !== "text");
+  const hasText = frames.some((f) => f.type === "text");
+  const typeHas = { image: hasImage, text: hasText };
+  const rows = claims.map((c) => {
+    const hit = frames.filter((f) => (f.claims || []).includes(c.id)).map((f) => "#" + f.seq);
+    return { ...c, hit, ok: hit.length > 0 };
+  });
+  const missingNeed = (meta.need || []).filter((n) => !typeHas[n]);
+  const badClaims = rows.filter((r) => !r.ok);
+  console.log(`验收点（${rows.filter((r) => r.ok).length}/${rows.length} 已覆盖）：`);
+  for (const r of rows) console.log(`  ${r.ok ? "✓" : "✗"} ${r.id} ${r.text}${r.hit.length ? "  ← " + r.hit.join(" ") : "  ← 没有任何帧挂靠"}`);
+  console.log(`证据类型（要求 ${(meta.need || []).join(" + ") || "—"}）：image ${hasImage ? "✓" : "✗"}、text ${hasText ? "✓" : "✗"}；共 ${frames.length} 帧，其中异常 ${frames.filter((f) => f.abnormal).length} 帧${(meta.deletions || []).length ? `；删除记录 ${(meta.deletions || []).length} 条` : ""}`);
+  if (badClaims.length || missingNeed.length) {
+    if (badClaims.length) console.error(`未通过：${badClaims.map((r) => r.id).join("、")} 没有关联帧`);
+    if (missingNeed.length) console.error(`未通过：缺少要求的证据类型 ${missingNeed.join("、")}`);
+    process.exit(1);
+  }
+  meta.finishedAt = fmt(new Date());
+  saveMeta(dir, meta);
+  build(dir);
+  console.log(`校验通过，已封板（此后不能再追加/删帧）：${path.join(dir, "evidence.html")}`);
 }
 
 function cmdBuild({ flags }) {                        // 查看器模板改了之后，不必重新 add
@@ -387,22 +480,82 @@ function cmdBuild({ flags }) {                        // 查看器模板改了�
 
 async function cmdRun({ flags }, cmdline) {           // 命令输出记成一帧；命令自己失败不算工具自身失败
   const dir = flags.run ? path.resolve(flags.run) : currentRun(rootDir(flags));
+  const meta = ensureOpen(dir);
+  const claims = claimFrom(flags, meta);
   const res = await runCommand(cmdline, Number(flags.timeout) || 0);
   const dur = res.ms < 1000 ? `${res.ms} 毫秒` : `${(res.ms / 1000).toFixed(1)} 秒`;
   const note = flags.m ? parseNote(flags.m) : { action: `执行 ${cmdline.length > 30 ? cmdline.slice(0, 30) + "…" : cmdline}`, result: "", abnormal: false };   // 完整命令写在文本块里，箭头上只留开头
   if (!note.result) note.result = `退出码 ${res.code}，用时 ${dur}`;
   if (res.code !== 0) note.abnormal = true;           // 退出码非 0 = 异常帧
-  addTextFrame(dir, { cmd: cmdline, ...res }, note);
+  addTextFrame(dir, { cmd: cmdline, ...res }, note, claims);
 }
 
 function cmdOpen({ flags }) {
   const html = path.join(flags.run ? path.resolve(flags.run) : currentRun(rootDir(flags)), "evidence.html");
+  openHtml(html);
+  console.log(html);
+}
+
+function openHtml(html) {
   const browser = findBrowser();
   if (browser) spawn(browser, [html], { detached: true, stdio: "ignore" }).unref();   // 优先 Chromium：旧内核渲染不了
   else if (process.platform === "win32") execSync(`start "" "${html}"`);
   else if (process.platform === "darwin") execSync(`open "${html}"`);
   else execSync(`xdg-open "${html}"`);
-  console.log(html);
+}
+
+// 全部用例的总览页：批量查看每条链的帧数、验收点覆盖、异常、封板状态
+function cmdHub({ flags }) {
+  const root = rootDir(flags);
+  const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const all = listRuns(root).map(({ dir, meta }) => {
+    const frames = readFrames(dir);
+    const claims = meta.claims || [];
+    const covered = claims.filter((c) => frames.some((f) => (f.claims || []).includes(c.id))).length;
+    const types = new Set(frames.map((f) => f.type || "image"));
+    const missingNeed = (meta.need || []).filter((n) => !types.has(n));
+    return { id: meta.id, title: meta.title, startedAt: meta.startedAt, finishedAt: meta.finishedAt,
+      frames: frames.length, abnormal: frames.filter((f) => f.abnormal).length,
+      covered, claims: claims.length, types: [...types].join("+") || "—", missingNeed };
+  });
+  const status = (r) =>
+    r.finishedAt ? `<span class="ok">已封板 ${esc(r.finishedAt.slice(5))}</span>`
+    : r.missingNeed.length ? `<span class="bad">缺证据类型</span>`
+    : r.covered < r.claims ? `<span class="bad">验收点缺 ${r.claims - r.covered} 条</span>`
+    : '<span class="warn">未封板</span>';
+  const rows = all.map((r) => `    <tr>
+      <td><a href="${r.id}/evidence.html">${esc(r.title)}</a><span class="id">${esc(r.id)}</span></td>
+      <td>${esc(r.startedAt.slice(0, 16))}</td><td class="n">${r.frames}</td>
+      <td class="n">${r.abnormal ? `<span class="bad">! ${r.abnormal}</span>` : "0"}</td>
+      <td class="n">${r.covered}/${r.claims}</td><td>${esc(r.types)}</td><td>${status(r)}</td>
+    </tr>`).join("\n");
+  const html = `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>EvidenceChain 用例总览</title>
+<style>
+  body{margin:0;padding:34px 40px;background:#F1F3F6;color:#1F2329;font:14px/1.6 "Microsoft YaHei","Segoe UI",sans-serif}
+  h1{font-size:20px;margin:0 0 4px} .sub{color:#868C96;margin:0 0 22px}
+  table{border-collapse:collapse;width:100%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.08)}
+  th,td{border:1px solid #E1E4E9;padding:10px 14px;text-align:left;vertical-align:top}
+  th{background:#F3F5F8;color:#555;font-weight:700;white-space:nowrap}
+  td a{color:#1F4FD8;font-weight:700;text-decoration:none}
+  td a:hover{text-decoration:underline}
+  .id{display:block;color:#98A0AB;font-size:12px;font-weight:400;margin-top:2px}
+  .n{font-variant-numeric:tabular-nums;text-align:center}
+  .ok{color:#1D7A35;font-weight:700}.warn{color:#9A5B00}.bad{color:#B42318;font-weight:700}
+  .empty{color:#868C96;margin-top:20px}
+</style></head><body>
+<h1>EvidenceChain 用例总览</h1>
+<p class="sub">${all.length} 条链 · 生成于 ${fmt(new Date())} · 重新生成：node evidence.mjs hub --open</p>
+${all.length ? `<table>
+<thead><tr><th>用例</th><th>开始时间</th><th>帧数</th><th>异常</th><th>验收点</th><th>证据类型</th><th>状态</th></tr></thead>
+<tbody>
+${rows}
+</tbody></table>` : '<p class="empty">还没有用例。先执行：node evidence.mjs start "用例名" -c "验收点"</p>'}
+</body></html>`;
+  const out = path.join(evidenceDir(root), "index.html");
+  fs.writeFileSync(out, html);
+  console.log(out);
+  if (flags.open) openHtml(out);
 }
 
 function cmdList({ flags }) {
@@ -411,13 +564,15 @@ function cmdList({ flags }) {
   for (const { dir, meta } of all) {
     const frames = readFrames(dir);
     const abn = frames.filter((f) => f.abnormal).length;
-    console.log(`${path.basename(dir)}  ${String(frames.length).padStart(3)} 帧${abn ? `（异常 ${abn}）` : ""}  ${meta.title}`);
+    const claims = meta.claims || [];
+    const covered = claims.filter((c) => frames.some((f) => (f.claims || []).includes(c.id))).length;
+    console.log(`${path.basename(dir)}  ${String(frames.length).padStart(3)} 帧  异常 ${abn}  验收点 ${covered}/${claims.length}${meta.finishedAt ? "  已封板" : "  未封板"}  ${meta.title}`);
   }
 }
 
 function main() {
   const [cmd, ...rest] = process.argv.slice(2);
-  const commands = { start: cmdStart, add: cmdAdd, shot: cmdShot, edit: cmdEdit, rm: cmdRm, build: cmdBuild, open: cmdOpen, list: cmdList };
+  const commands = { start: cmdStart, add: cmdAdd, shot: cmdShot, edit: cmdEdit, rm: cmdRm, finish: cmdFinish, build: cmdBuild, open: cmdOpen, hub: cmdHub, list: cmdList };
   if (cmd === "run") {                                // 「--」之后整段都是要执行的命令，不再当工具的参数解析
     const i = rest.indexOf("--");
     if (i < 0 || i === rest.length - 1) usage('run 用法：node evidence.mjs run [-m "<动作 → 结果>"] [--timeout 毫秒] -- <命令>');

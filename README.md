@@ -35,18 +35,31 @@
 ## 命令
 
 ```bash
-node evidence.mjs start <用例名> [--id <目录名>] [--cols <列数>]        # 开始一个用例
-node evidence.mjs shot   -m "<动作 → 结果>" [--cdp <端口>] [--target <关键字>] [--full] [--mark …]
+node evidence.mjs start  <用例名> -c "<验收点>" [-c …] [--need image,text]   # 开始用例：先登记验收点清单（自动编号 C1…）
+node evidence.mjs shot   -c <编号> -m "<动作 → 结果>" [--cdp <端口>] [--target <关键字>] [--full] [--mark …]
                                                                       # 现场截屏并追加（截浏览器调试端口里的当前页）
-node evidence.mjs add    <图片路径|-> -m "<动作 → 结果>" [--at <时间>] [--mark …]
+node evidence.mjs add    <图片路径|-> -c <编号> -m "<动作 → 结果>" [--at <时间>] [--mark …]
                                                                       # 追加一张已有截图（- 表示从 stdin 读图片字节）
-node evidence.mjs run    [-m "<动作 → 结果>"] -- <命令>                   # 执行命令，输出记成一帧（退出码非 0 自动标红）
-node evidence.mjs edit   <序号> [-m "<…>"] [--mark …] [--clear-marks]    # 改说明 / 标注
-node evidence.mjs rm     <序号>                                            # 删一帧，后面的序号自动前移
+node evidence.mjs run    -c <编号> [-m "<动作 → 结果>"] -- <命令>        # 执行命令，输出记成一帧（退出码非 0 自动标红）
+node evidence.mjs edit   <序号> [-m "<…>"] [--mark …] [--clear-marks]    # 改说明 / 标注（封板后不能改异常标记和标注）
+node evidence.mjs rm     <序号> --reason "<原因>"                        # 删一帧（异常帧禁止删）
+node evidence.mjs finish                                                  # 完整性校验 + 封板：不过则列出违规项并 exit 1
 node evidence.mjs build | open | list                                      # 重新生成 / 打开 / 列出用例
+node evidence.mjs hub [--open]                                             # 全部用例的总览页（批量查看）
 ```
 
 通用参数：`--root <根目录>` 指定用例放在哪（默认当前目录，也可用环境变量 `EVIDENCE_ROOT`）；除 `start` 外都能用 `--run <用例目录>` 指定用例。目录结构是 `<根>/.evidence/<runId>/{meta.json, evidence.jsonl, 001.png…, 001.txt…, evidence.html}`。
+
+## 强制门槛（工具会拒绝的违规）
+
+规范里的"必须"由命令行强制，不靠自觉：
+
+- `start` 不登记验收点清单（`-c`）会被拒绝；`add` / `shot` / `run` 不带 `-c` 挂靠也会被拒绝——链里不存在没有归属的图，挂靠不存在的验收点编号同样被拒。
+- 异常帧（`!` 开头）禁止删除；删正常帧必须写 `--reason`，删除记录留在链里可查。
+- `finish` 校验两条：每条验收点至少有一帧挂靠；`--need` 声明的证据类型齐备（**默认只要求 image**，即有界面的产品必须有截图；text = 命令/数据输出，可选，无界面产品用 `--need text` 声明）。任一条不满足就列出缺口并 exit 1。
+- 通过则**封板**：此后 `add` / `shot` / `rm` 全部拒绝，`edit` 不能改异常标记——防"验完再补图 / 事后粉饰"。
+- 未封板的画布顶部有黄条"未通过完整性校验"；封板的画布显示绿条：验收点 → 帧号对照，点击帧号直接跳到那张图。
+- 多条链的批量查看：`node evidence.mjs hub --open` 生成总览页（每条链的帧数、验收点覆盖、异常数、封板状态）。
 
 ## 说明文字约定（唯一的格式要求）
 
@@ -124,14 +137,15 @@ node evidence.mjs run -- sqlcmd -S . -d MyDb -Q "select count(*) from SO_SalesOr
 
 ```
 做验证时按 EvidenceChain 规范（仓库 EvidenceChain.md）用 evidence 记录过程，工具在 <工具目录>，零依赖：
-1. 开始时执行：node <工具目录>/evidence.mjs start "<用例名>"
-2. 每做完一个关键步骤，截一张图并记录：
-   node <工具目录>/evidence.mjs add <截图路径> -m "<动作> → <截图里看得见的结果>"
+1. 开始前先想清楚要验证哪几件事，一条一条登记（这会成为验收对照表）：
+   node <工具目录>/evidence.mjs start "<用例名>" -c "验收点一" -c "验收点二"
+2. 每做完一个关键步骤，截一张图并挂到对应验收点：
+   node <工具目录>/evidence.mjs add <截图路径> -c C1 -m "<动作> → <截图里看得见的结果>"
    界面报错、结果不符预期的步骤，说明以「!」开头。
-   编译 / 部署 / 查库这类命令用：node <工具目录>/evidence.mjs run -m "<动作> → <结果>" -- <命令>
+   编译 / 部署 / 查库这类命令用：node <工具目录>/evidence.mjs run -c C2 -- <命令>
 3. 「结果」只写截图或输出里确实看得见的内容，不要写推测。
-4. 结束时执行 node <工具目录>/evidence.mjs open，并把 evidence.html 的路径贴给我。
-5. 最终回复里不要用文字总结「验证通过」，一切以 evidence 里的帧为准。
+4. 全部做完执行 node <工具目录>/evidence.mjs finish——它会校验每条验收点是否都有证据，不通过会列出缺口；把 finish 的输出原样贴给我，并执行 open 把 evidence.html 路径贴给我。
+5. 最终回复里禁止出现「验证通过」之类的文字结论，只允许引用 finish 输出的验收点对照表和帧号；表之外的任何声明都按未验证处理。
 ```
 
 ## 自测

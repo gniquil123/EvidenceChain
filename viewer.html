@@ -31,6 +31,15 @@
   #hud .mk{color:#FFB088}
   #tip{position:fixed;right:12px;bottom:12px;padding:4px 10px;border-radius:4px;background:rgba(255,255,255,.92);
     color:#868C96;font-size:12px;z-index:2}
+  #seal{position:fixed;top:46px;left:0;right:0;min-height:28px;padding:4px 14px;font-size:12.5px;line-height:20px;
+    white-space:nowrap;overflow-x:auto;overflow-y:hidden;z-index:1}
+  #seal.ok{background:rgba(231,246,236,.94);color:#1D7A35;border-bottom:1px solid #CFE9D6}
+  #seal.warn{background:rgba(255,246,222,.94);color:#8A6100;border-bottom:1px solid #F0E1B6}
+  #seal b{font-weight:700}
+  #seal .c{margin-right:18px}
+  #seal a{color:inherit;font-weight:700;text-decoration:underline;cursor:pointer;margin:0 1px}
+  body.present #seal{opacity:0;transition:opacity .2s}
+  body.present #seal:hover{opacity:1}
   #empty{position:fixed;inset:46px 0 0;display:flex;align-items:center;justify-content:center;color:#868C96;font-size:14px}
   #empty[hidden]{display:none}                       /* 不写这条，display:flex 会盖掉 hidden，空提示层变成吃鼠标事件的透明盖板 */
   #help{position:fixed;top:52px;right:12px;width:380px;padding:12px 16px 14px;background:#fff;border:1px solid #D3D7DD;
@@ -64,6 +73,7 @@
   <button id="helpBtn" title="图例与快捷键（?）">?</button>
 </div>
 <div id="hud"></div>
+<div id="seal"></div>
 <div id="help"></div>
 <div id="tip">滚轮缩放 · 拖拽平移 · 点帧放大 · ← → 切换 · ! 下一个异常 · P 演示 · ? 帮助</div>
 <div id="empty" hidden></div>
@@ -93,6 +103,7 @@
     '<div><i style="background:#E5484D"></i>红色：异常步骤</div>' +
     '<div><i style="background:#F76808"></i>橙色框：人工标注</div>' +
     '<div><i style="background:rgba(224,168,0,.45);border:1px solid #D99A00"></i>黄色区域：相比上一张图变化的地方</div>' +
+    '<div><i style="background:#E7F6EC;border:1px solid #CFE9D6"></i>顶部绿条 = 已封板（校验通过）；黄条 = 未封板，点验收点后的帧号可跳转</div>' +
     "<h4>操作</h4>" +
     "<div>滚轮缩放 · 拖拽平移 · 点一帧放大 · 双击空白回全览</div>" +
     "<div>← → 上一步 / 下一步 · ! 下一个异常 · 0 适应屏幕 · 1 实际大小</div>" +
@@ -621,6 +632,31 @@
     $("abn").hidden = !abnList.length;
     $("abn").textContent = "异常 " + abnList.length;
     setDiff(diffOn);
+    var claims = META.claims || [];
+    if (claims.length) {
+      var escHtml = function (s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;"); };
+      var covered = 0;
+      var chips = claims.map(function (c) {
+        var hit = FRAMES.filter(function (f) { return (f.claims || []).indexOf(c.id) >= 0; }).map(function (f) { return f.seq; });
+        if (hit.length) covered++;
+        return '<span class="c"><b>' + c.id + "</b> " + escHtml(c.text) + "：" +
+          (hit.length ? hit.map(function (s) { return '<a data-f="' + s + '">#' + s + "</a>"; }).join(" ")
+                      : '<span style="color:#B42318;font-weight:700">无关联帧</span>') + "</span>";
+      }).join("");
+      var seal = $("seal");
+      if (META.finishedAt) {
+        seal.className = "ok";
+        seal.innerHTML = "<b>✓ 已封板 " + META.finishedAt + "</b> · " + chips;
+      } else {
+        seal.className = "warn";
+        seal.innerHTML = "<b>⚠ 未封板（未通过完整性校验，不能作为验收交付）</b> · 验收点 " + covered + "/" + claims.length +
+          " 已有帧" + ((META.need || []).length ? " · 要求证据类型 " + META.need.join(" + ") : "") + " · " + chips;
+      }
+      seal.addEventListener("click", function (e) {
+        var a = e.target.closest ? e.target.closest("a[data-f]") : null;
+        if (a) focus(Number(a.getAttribute("data-f")) - 1);
+      });
+    }
     fit();                                              // evidence.html#3 = 直接打开第 3 帧的放大视图
     if (h >= 1 && h <= FRAMES.length) focus(h - 1);
   }).catch(function (err) { $("meta").textContent = String(err.message || err); });

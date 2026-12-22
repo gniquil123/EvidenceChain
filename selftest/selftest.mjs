@@ -35,9 +35,12 @@ function check(id, name, pass, detail) {
   return !!pass;
 }
 
-// 跑命令行；默认落在自测目录
+// 跑命令行；默认落在自测目录。--root 插在「--」分隔符之前：run 的命令段里不许混进自测参数
 function runTool(args, { root = here, input } = {}) {
-  const r = spawnSync(process.execPath, [TOOL, ...args, "--root", root], { encoding: "utf8", input, cwd: ROOT });
+  const base = [TOOL, ...args];
+  const i = base.indexOf("--");
+  const argv = i >= 0 ? [...base.slice(0, i), "--root", root, ...base.slice(i)] : [...base, "--root", root];
+  const r = spawnSync(process.execPath, argv, { encoding: "utf8", input, cwd: ROOT });
   return { code: r.status, out: (r.stdout || "").trim(), err: (r.stderr || "").trim() };
 }
 
@@ -90,7 +93,9 @@ async function main() {
     vb: document.getElementById("board").getAttribute("viewBox").split(" ").map(Number),
     present: document.body.classList.contains("present"), help: getComputedStyle(document.getElementById("help")).display,
     diff: document.querySelector(".diff") ? document.querySelector(".diff").getAttribute("display") : "none",
-    frames: document.querySelectorAll(".frame").length, canvas: window.__evidence.canvas(), iw: innerWidth, ih: innerHeight })`).then(JSON.parse);
+    frames: document.querySelectorAll(".frame").length, canvas: window.__evidence.canvas(), iw: innerWidth, ih: innerHeight,
+    sealText: (document.getElementById("seal") || { textContent: "" }).textContent,
+    sealClass: (document.getElementById("seal") || { className: "" }).className })`).then(JSON.parse);
   const rectOf = (sel) => ev(`(function () {
     var e = document.querySelector(${JSON.stringify(sel)});
     if (!e) return "";
@@ -151,9 +156,10 @@ async function main() {
 
   // ---- 开始记录：这一步之后，每个检查点的截图都由 ev shot 自己收
   fs.rmSync(RUN, { recursive: true, force: true });
-  console.log(runTool(["start", "EvidenceChain 自测：真实浏览器里操作 evidence.html", "--id", "selftest"]).out);
+  console.log(runTool(["start", "EvidenceChain 自测：真实浏览器里操作 evidence.html", "--id", "selftest",
+    "-c", "浏览器交互检查全部通过", "-c", "命令行检查全部通过", "--need", "image"]).out);
   async function evidence(pass, note, marks = []) {
-    const r = runTool(["shot", "-m", (pass ? "" : "!") + note, "--cdp", String(PORT), "--target", "evidence.html", ...marks.filter(Boolean).flatMap((m) => ["--mark", m])]);
+    const r = runTool(["shot", "-c", "C1", "-m", (pass ? "" : "!") + note, "--cdp", String(PORT), "--target", "evidence.html", ...marks.filter(Boolean).flatMap((m) => ["--mark", m])]);
     if (r.code !== 0) console.error("  截图失败：" + r.err);
     return r;
   }
@@ -281,7 +287,17 @@ async function main() {
   }
   const size = file && pngSize(fs.readFileSync(file)), cv = (await state()).canvas;
   ok = check("T18", "「导出 PNG」得到整张画布", !!(file && size && size[0] === Math.round(cv.w) && size[1] === Math.round(cv.h)), file ? `${path.basename(file)}  ${size[0]}×${size[1]}（画布 ${cv.w.toFixed(0)}×${cv.h.toFixed(0)}）` : "15 秒内没有文件下载");
-  if (file) console.log(runTool(["add", file, "-m", `点工具栏「导出 PNG」→ 得到整张画布的一张 PNG（${size[0]}×${size[1]}），可直接贴进文档或发群`]).out);
+  if (file) console.log(runTool(["add", file, "-c", "C1", "-m", `点工具栏「导出 PNG」→ 得到整张画布的一张 PNG（${size[0]}×${size[1]}），可直接贴进文档或发群`]).out);
+
+  ok = check("T19", "封板横幅显示验收点和帧号", s.sealClass === "ok" && s.sealText.includes("已封板") && s.sealText.includes("C1") && s.sealText.includes("C3"), `横幅：${s.sealText.slice(0, 90)}`);
+  await evidence(ok, "demo 链已封板：顶部绿条「✓ 已封板」+ 验收点 C1/C2/C3 与各自关联的帧号（工具记录里 s.sealClass=ok）", [await mark("#seal", "封板条：验收点 → 帧号")]);
+
+  await clickSel('#seal a[data-f="8"]');
+  s = await until((x) => x.cur === "8 / 8");
+  ok = check("T20", "点封板条里的帧号跳到对应帧", s.cur === "8 / 8" && s.hash === "#8", `cur=${s.cur} hash=${s.hash}`);
+  await evidence(ok, "点封板条里 C3 后面的 #8 → 直接放大到第 8 帧（8 / 8）", [await mark("#cur", "跳到了 8 / 8")]);
+  await key("Escape");
+  await until((x) => x.cur === "全览");
 
   // ===== 命令行 =====
   const T = path.join(here, ".tmp-cli");
@@ -289,49 +305,88 @@ async function main() {
   const read = () => fs.readFileSync(path.join(T, ".evidence", "c", "evidence.jsonl"), "utf8").split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
   const files = () => fs.readdirSync(path.join(T, ".evidence", "c")).filter((f) => /\.(png|jpg)$/.test(f)).sort();
 
-  let r = cli(["start", "命令行自测", "--id", "c"]);
-  check("C01", "start 建用例目录", r.code === 0 && fs.existsSync(path.join(T, ".evidence", "c", "meta.json")) && fs.existsSync(path.join(T, ".evidence", "c", "evidence.html")), r.out);
-  r = cli(["start", "重复的 id", "--id", "c"]);
+  let r = cli(["start", "命令行自测", "--id", "c", "-c", "订单保存成功", "-c", "库存扣减正确"]);
+  const metaC = () => JSON.parse(fs.readFileSync(path.join(T, ".evidence", "c", "meta.json"), "utf8"));
+  check("C01", "start 建用例目录，验收点和必需证据类型写进 meta", r.code === 0 && fs.existsSync(path.join(T, ".evidence", "c", "meta.json")) && fs.existsSync(path.join(T, ".evidence", "c", "evidence.html")) && metaC().claims.length === 2 && metaC().claims[1].id === "C2" && metaC().need.join() === "image", r.out);
+  r = cli(["start", "重复的 id", "--id", "c", "-c", "x"]);
   check("C02", "start 重复 id 被拒", r.code === 1, r.err);
-  r = cli(["add", path.join(SHOTS, "01.png"), "-m", "点击【新增】 → 打开空白单据"]);
-  check("C03", "add 图片文件", r.code === 0 && r.out.startsWith("[1] 001.png"), r.out);
-  r = cli(["add", "-", "-m", "!直接点【确定】 → 报错「仓库名称不能为空」"], fs.readFileSync(path.join(SHOTS, "02.png")));
-  check("C04", "add 从 stdin 读图片", r.code === 0 && r.out.startsWith("[2] 002.png") && r.out.includes("!"), r.out);
+  r = cli(["start", "缺验收点的用例", "--id", "noclaim"]);
+  check("C23", "start 不带 -c 被拒", r.code === 1 && r.err.includes("验收点"), r.err);
+  r = cli(["start", "need 写错", "--id", "badneed", "-c", "x", "--need", "video"]);
+  check("C24", "start --need 非法值被拒", r.code === 1 && r.err.includes("--need"), r.err);
+  r = cli(["add", path.join(SHOTS, "01.png"), "-c", "C1", "-m", "点击【新增】 → 打开空白单据"]);
+  check("C03", "add 图片文件（带验收点）", r.code === 0 && r.out.startsWith("[1] 001.png") && r.out.includes("[C1]"), r.out);
+  r = cli(["add", path.join(SHOTS, "02.png"), "-m", "缺验收点的帧"]);
+  check("C04", "add 不带 -c 被拒", r.code === 1 && r.err.includes("挂靠验收点"), r.err);
+  r = cli(["add", "-", "-c", "C1", "-m", "!直接点【确定】 → 报错「仓库名称不能为空」"], fs.readFileSync(path.join(SHOTS, "02.png")));
+  check("C05", "add 从 stdin 读图片，异常帧", r.code === 0 && r.out.startsWith("[2] 002.png") && r.out.includes("!"), r.out);
+  r = cli(["add", "-", "-c", "C9", "-m", "a → b"], fs.readFileSync(path.join(SHOTS, "03.png")));
+  check("C06", "挂靠不存在的验收点被拒", r.code === 1 && r.err.includes("C9") && r.err.includes("不存在"), r.err);
   r = cli(["add", path.join(SHOTS, "03.png")]);
-  check("C05", "add 缺 -m 退出码 1", r.code === 1, r.err.split("\n")[0]);
+  check("C07", "add 缺 -m 退出码 1", r.code === 1, r.err.split("\n")[0]);
   fs.writeFileSync(path.join(here, ".tmp-cli", "not-image.txt"), "hello");
-  r = cli(["add", path.join(here, ".tmp-cli", "not-image.txt"), "-m", "a → b"]);
-  check("C06", "add 非图片文件被拒", r.code === 1 && r.err.includes("不认识"), r.err);
-  r = cli(["add", path.join(SHOTS, "04.png"), "-m", "点击【生单 › 销售出库单】 → 弹出生单窗口", "--mark", "10,20,30,40=标注一", "--mark=5,5,5,5"]);
-  check("C07", "add 带两个标注", r.code === 0, r.out);
+  r = cli(["add", path.join(here, ".tmp-cli", "not-image.txt"), "-c", "C1", "-m", "a → b"]);
+  check("C08", "add 非图片文件被拒", r.code === 1 && r.err.includes("不认识"), r.err);
+  r = cli(["add", path.join(SHOTS, "04.png"), "-c", "C1", "-m", "点击【生单 › 销售出库单】 → 弹出生单窗口", "--mark", "10,20,30,40=标注一", "--mark=5,5,5,5"]);
+  check("C09", "add 带两个标注", r.code === 0, r.out);
   let rows = read();
-  check("C08", "说明文字按第一个箭头切成动作 / 结果", rows.length === 3 && rows[0].action === "点击【新增】" && rows[0].result === "打开空白单据" && !rows[0].abnormal && rows[1].abnormal && rows[2].action === "点击【生单 › 销售出库单】", rows.map((f) => `${f.abnormal ? "!" : ""}${f.action}→${f.result}`).join(" | "));
-  check("C09", "标注存进记录", rows[2].marks?.length === 2 && rows[2].marks[0].note === "标注一" && rows[2].marks[1].w === 5, JSON.stringify(rows[2].marks));
+  check("C10", "说明按第一个箭头切分；异常与验收点存进记录", rows.length === 3 && rows[0].action === "点击【新增】" && rows[0].result === "打开空白单据" && rows[0].claims.join() === "C1" && rows[1].abnormal && rows[2].action === "点击【生单 › 销售出库单】", rows.map((f) => `${f.abnormal ? "!" : ""}[${f.claims}]${f.action}→${f.result}`).join(" | "));
+  check("C11", "标注存进记录", rows[2].marks?.length === 2 && rows[2].marks[0].note === "标注一" && rows[2].marks[1].w === 5, JSON.stringify(rows[2].marks));
   r = cli(["edit", "3", "-m", "改后的动作 → 改后的结果", "--mark", "1,1,1,1=新标注"]);
   rows = read();
-  check("C10", "edit 改说明和标注", r.code === 0 && rows[2].action === "改后的动作" && rows[2].marks[0].note === "新标注", r.out);
+  check("C12", "edit 改说明和标注", r.code === 0 && rows[2].action === "改后的动作" && rows[2].marks[0].note === "新标注", r.out);
   r = cli(["edit", "3", "--clear-marks"]);
-  check("C11", "edit --clear-marks 清掉标注", r.code === 0 && read()[2].marks === undefined, r.out);
+  check("C13", "edit --clear-marks 清掉标注", r.code === 0 && read()[2].marks === undefined, r.out);
   r = cli(["edit", "99", "-m", "a → b"]);
-  check("C12", "edit 不存在的序号被拒", r.code === 1, r.err);
+  check("C14", "edit 不存在的序号被拒", r.code === 1, r.err);
   r = cli(["rm", "2"]);
+  check("C15", "删异常帧被拒（规范 2.3）", r.code === 1 && r.err.includes("异常帧"), r.err);
+  r = cli(["rm", "1", "--run", path.join(T, ".evidence", "c")]);
+  check("C16", "删正常帧不给原因被拒", r.code === 1 && r.err.includes("原因"), r.err);
+  r = cli(["rm", "1", "--reason", "误采集"]);
   rows = read();
-  check("C13", "rm 删帧并重排编号和文件名", r.code === 0 && rows.length === 2 && rows[0].seq === 1 && rows[1].seq === 2 && rows[1].file === "002.png" && rows[1].action === "改后的动作" && !fs.existsSync(path.join(T, ".evidence", "c", "003.png")) && files().join() === "001.png,002.png", `${r.out}；文件：${files().join()}`);
+  const cdir = path.join(T, ".evidence", "c");
+  check("C17", "rm 带原因删帧并重排编号和文件名", r.code === 0 && rows.length === 2 && rows[0].seq === 1 && rows[0].abnormal && rows[1].seq === 2 && rows[1].file === "002.png" && rows[1].action === "改后的动作" && !fs.existsSync(path.join(cdir, "003.png")) && files().join() === "001.png,002.png" && metaC().deletions.length === 1 && metaC().deletions[0].reason === "误采集", `${r.out}；文件：${files().join()}`);
   r = cli(["list"]);
-  check("C14", "list 列出用例", r.code === 0 && r.out.includes("2 帧") && r.out.includes("命令行自测"), r.out);
+  check("C18", "list 显示验收点覆盖和封板状态", r.code === 0 && r.out.includes("2 帧") && r.out.includes("1/2") && r.out.includes("未封板") && r.out.includes("命令行自测"), r.out);
   r = cli(["build"]);
-  check("C15", "build 重新生成 evidence.html", r.code === 0 && fs.readFileSync(path.join(T, ".evidence", "c", "evidence.html"), "utf8").includes("改后的结果"), r.out);
-  r = cli(["shot", "-m", "a → b", "--cdp", "1"]);
-  check("C16", "shot 连不上调试端口时退出码 1", r.code === 1 && r.err.includes("连不上"), r.err);
-  r = runTool(["shot", "-m", "a → b", "--cdp", String(PORT), "--target", "__没有这个页面__"]);
-  check("C17", "shot 找不到目标页面时退出码 1", r.code === 1 && r.err.includes("没有 URL"), r.err);
-  r = runTool(["add", path.join(SHOTS, "01.png"), "-m", "a → b"], { root: path.join(here, ".tmp-cli", "empty") });
-  check("C18", "还没有用例时 add 报错", r.code === 1 && r.err.includes("还没有用例"), r.err);
+  check("C19", "build 重新生成 evidence.html", r.code === 0 && fs.readFileSync(path.join(cdir, "evidence.html"), "utf8").includes("改后的结果"), r.out);
+  r = cli(["shot", "-c", "C1", "-m", "a → b", "--cdp", "1"]);
+  check("C20", "shot 连不上调试端口时退出码 1", r.code === 1 && r.err.includes("连不上"), r.err);
+  r = runTool(["shot", "-c", "C1", "-m", "a → b", "--cdp", String(PORT), "--target", "__没有这个页面__"]);
+  check("C21", "shot 找不到目标页面时退出码 1", r.code === 1 && r.err.includes("没有 URL"), r.err);
+  r = runTool(["add", path.join(SHOTS, "01.png"), "-c", "C1", "-m", "a → b"], { root: path.join(here, ".tmp-cli", "empty") });
+  check("C22", "还没有用例时 add 报错", r.code === 1 && r.err.includes("还没有用例"), r.err);
+
+  // ===== finish：完整性校验与封板 =====
+  r = cli(["finish"]);
+  check("C25", "finish：验收点没帧 → 不通过", r.code === 1 && (r.out + r.err).includes("C2") && (r.out + r.err).includes("没有关联帧"), (r.out + "\n" + r.err).trim());
+  const ndir = path.join(T, ".evidence", "n");
+  r = cli(["start", "封板自测", "--id", "n", "-c", "命令有输出", "--need", "text,image"]);
+  check("C26", "start --need text,image 通过", r.code === 0, r.out);
+  r = cli(["finish", "--run", ndir]);
+  check("C27", "finish：缺要求的证据类型 → 不通过", r.code === 1 && (r.out + r.err).includes("缺少要求的证据类型"), (r.out + "\n" + r.err).trim());
+  r = cli(["add", path.join(SHOTS, "01.png"), "-c", "C1", "-m", "!界面报错 → 与预期不符", "--run", ndir]);
+  r = cli(["run", "-c", "C1", "--run", ndir, "--", "node -v"]);
+  check("C28", "run 带验收点记成正常文本帧（退出码 0）", r.code === 0 && r.out.includes("[C1]") && r.out.includes("退出码 0"), r.out);
+  r = cli(["finish", "--run", ndir]);
+  check("C29", "finish：验收点全覆盖 + 类型齐备 → 封板", r.code === 0 && JSON.parse(fs.readFileSync(path.join(ndir, "meta.json"), "utf8")).finishedAt, (r.out + "\n" + r.err).trim());
+  r = cli(["add", path.join(SHOTS, "01.png"), "-c", "C1", "-m", "补帧 → 不允许", "--run", ndir]);
+  check("C30", "封板后 add 被拒", r.code === 1 && r.err.includes("封板"), r.err);
+  r = cli(["rm", "2", "--reason", "误采集", "--run", ndir]);
+  check("C31", "封板后 rm 被拒", r.code === 1 && r.err.includes("封板"), r.err);
+  r = cli(["edit", "2", "-m", "!改成正常 → 不允许", "--run", ndir]);
+  check("C32", "封板后 edit 改异常标记被拒", r.code === 1 && r.err.includes("异常标记"), r.err);
+  r = cli(["edit", "2", "-m", "更正笔误 → 允许", "--run", ndir]);
+  check("C33", "封板后 edit 更正说明允许", r.code === 0, r.out);
+  r = runTool(["hub"], { root: T });
+  const hubHtml = fs.readFileSync(path.join(T, ".evidence", "index.html"), "utf8");
+  check("C34", "hub 生成总览页：列出用例、覆盖与封板状态", r.code === 0 && hubHtml.includes("命令行自测") && hubHtml.includes("封板自测") && hubHtml.includes('class="ok"'), `${r.out}（${hubHtml.length} 字节）`);
 
   // ===== 命令输出帧：ev run（直接记进自测记录本身）=====
   const own = () => fs.readFileSync(path.join(RUN, "evidence.jsonl"), "utf8").split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
-  const runCmd = (cmdline, m) => {
-    const args = [TOOL, "run", "--root", here];
+  const runCmd = (cmdline, m, claim = "C2") => {
+    const args = [TOOL, "run", "--root", here, "-c", claim];
     if (m) args.push("-m", m);
     args.push("--", cmdline);
     const x = spawnSync(process.execPath, args, { encoding: "utf8", cwd: ROOT });
@@ -340,15 +395,15 @@ async function main() {
   const n0 = own().length;
   r = runCmd("node evidence.mjs list --root selftest", `用 evidence run 列出当前用例 → 自测记录里已有 ${n0} 帧`);   // 用相对路径：记录里不出现本机目录
   let last = own().slice(-1)[0];
-  check("C19", "run 把命令输出记成文本帧", r.code === 0 && own().length === n0 + 1 && last.type === "text" && last.exitCode === 0 && !last.abnormal && last.lines.some((l) => l.includes(`${n0} 帧`)) && fs.existsSync(path.join(RUN, last.file)), r.out);
+  check("C35", "run 把命令输出记成文本帧", r.code === 0 && own().length === n0 + 1 && last.type === "text" && last.exitCode === 0 && !last.abnormal && last.claims.join() === "C2" && last.lines.some((l) => l.includes(`${n0} 帧`)) && fs.existsSync(path.join(RUN, last.file)), r.out);
   r = runCmd(`node -e "console.error('模拟：编译失败');process.exit(3)"`);
   last = own().slice(-1)[0];
-  check("C20", "run 的命令失败：记为异常帧，ev 自己退出码 0", r.code === 0 && last.exitCode === 3 && last.abnormal && last.action.startsWith("执行 ") && last.result.startsWith("退出码 3"), r.out);
+  check("C36", "run 的命令失败：记为异常帧，工具自己退出码 0", r.code === 0 && last.exitCode === 3 && last.abnormal && last.action.startsWith("执行 ") && last.result.startsWith("退出码 3"), r.out);
   r = runCmd(`node -e "for(let i=1;i<=100;i++)console.log('line '+i)"`, "输出 100 行的长日志 → 画布上只留头 10 行和尾 18 行");
   last = own().slice(-1)[0];
-  check("C21", "run 长输出截断，完整内容留在 .txt", r.code === 0 && last.lines.length === 29 && last.lines.some((l) => l.includes("省略 72 行")) && fs.readFileSync(path.join(RUN, last.file), "utf8").trim().split("\n").length === 100, `画布上 ${last.lines.length} 行`);
+  check("C37", "run 长输出截断，完整内容留在 .txt", r.code === 0 && last.lines.length === 29 && last.lines.some((l) => l.includes("省略 72 行")) && fs.readFileSync(path.join(RUN, last.file), "utf8").trim().split("\n").length === 100, `画布上 ${last.lines.length} 行`);
   r = runTool(["run"]);
-  check("C22", "run 不带命令退出码 1", r.code === 1, r.err.split("\n")[0]);
+  check("C38", "run 不带命令退出码 1", r.code === 1, r.err.split("\n")[0]);
 
   // ===== 把全部结果画成一页，截成最后一帧 =====
   const passed = results.filter((x) => x.pass).length;
@@ -363,7 +418,15 @@ ${results.map((x) => `<div class="${x.pass ? "p" : "f"}">${x.pass ? "PASS" : "FA
   for (let i = 0; i < 50; i++) { if (await ev('document.readyState === "complete" && !!document.querySelector(".f, .p")')) break; await sleep(100); }
   await sleep(500);
   await c.send("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
-  console.log(runTool(["shot", "-m", `跑完全部检查 → ${results.length} 项里 ${passed} 项通过${passed === results.length ? "" : `，${results.length - passed} 项失败`}`, "--cdp", String(PORT), "--target", "log.html", "--full"]).out);     // --full：整页截图，顺带测掉这个选项
+  console.log(runTool(["shot", "-c", "C1", "-m", `跑完全部检查 → ${results.length} 项里 ${passed} 项通过${passed === results.length ? "" : `，${results.length - passed} 项失败`}`, "--cdp", String(PORT), "--target", "log.html", "--full"]).out);     // --full：整页截图，顺带测掉这个选项
+
+  // ---- 自测记录自己也要过 finish 门槛：验收点全覆盖 + image 齐备才能封板
+  const fin = runTool(["finish"]);
+  if (fin.code !== 0) {
+    console.error("自测记录 finish 未通过：\n" + (fin.out + "\n" + fin.err));
+    process.exit(1);
+  }
+  console.log(fin.out);
 
   c.close();
   chrome.kill();
