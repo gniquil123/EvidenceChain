@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>strip</title>
+<title>EvidenceChain</title>
 <style>
   html,body{margin:0;height:100%;overflow:hidden;background:#EEF0F3;color:#1F2329;
     font-family:"Microsoft YaHei","PingFang SC","Segoe UI",sans-serif;-webkit-user-select:none;user-select:none}
@@ -83,7 +83,7 @@
   $("title").textContent = META.title;
   if (!FRAMES.length) {
     $("empty").hidden = false;
-    $("empty").textContent = "这个用例还没有截图。追加一帧：node strip.mjs shot -m \"动作 → 结果\"";
+    $("empty").textContent = "这个用例还没有截图。追加一帧：node evidence.mjs shot -m \"动作 → 结果\"";
     return;
   }
   $("help").innerHTML =
@@ -357,7 +357,7 @@
   }
   var CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮";
   var MONO = 'Consolas,"Courier New","Microsoft YaHei",monospace';
-  // 文本帧：第一行是命令，右上角是退出码；版面尺寸和 strip.mjs 里的 TEXT 一一对应
+  // 文本帧：第一行是命令，右上角是退出码；版面尺寸和 evidence.mjs 里的 TEXT 一一对应
   function renderText(g, f) {
     var s = f.s, pad = 14 * s, fs = 13 * s, ok = f.exitCode === 0;
     el("rect", { x: f.dx, y: f.y, width: f.dw, height: f.dh, rx: baseFont * 0.3, fill: "#1E2126" }, g);
@@ -509,7 +509,7 @@
       c.toBlob(function (blob) {
         var u = URL.createObjectURL(blob);
         a.href = u;
-        a.download = (META.title || "strip").replace(/[\\/:*?"<>|]/g, "_") + "-" + FRAMES[0].at.slice(0, 10) + ".png";
+        a.download = (META.title || "EvidenceChain").replace(/[\\/:*?"<>|]/g, "_") + "-" + FRAMES[0].at.slice(0, 10) + ".png";
         document.body.appendChild(a);
         a.click();
         a.remove();
@@ -602,7 +602,7 @@
   $("abn").onclick = nextAbnormal;
   $("diff").onclick = function () { setDiff(!diffOn); };
   window.addEventListener("pointerdown", function (e) { if (!e.target.closest("#help") && e.target !== $("helpBtn")) toggleHelp(false); }, true);
-  window.__strip = { canvas: function () { return L ? { w: L.w, h: L.h, cols: L.cols } : null; } };   // 自测脚本用
+  window.__evidence = { canvas: function () { return L ? { w: L.w, h: L.h, cols: L.cols } : null; } };   // 自测脚本用
 
   /* ---------- 启动 ---------- */
   var imgs = [];
@@ -621,7 +621,7 @@
     $("abn").hidden = !abnList.length;
     $("abn").textContent = "异常 " + abnList.length;
     setDiff(diffOn);
-    fit();                                              // strip.html#3 = 直接打开第 3 帧的放大视图
+    fit();                                              // evidence.html#3 = 直接打开第 3 帧的放大视图
     if (h >= 1 && h <= FRAMES.length) focus(h - 1);
   }).catch(function (err) { $("meta").textContent = String(err.message || err); });
 })();

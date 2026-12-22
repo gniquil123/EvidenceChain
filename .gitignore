@@ -1,9 +1,10 @@
 # 生成物：都能用脚本重新生成
 demo/shots/
-demo/strips/
-selftest/strips/
+demo/.evidence/
+selftest/.evidence/
 selftest/log.html
 selftest/.tmp-cli/
+.evidence/
 strips/
 dist/
 *.zip

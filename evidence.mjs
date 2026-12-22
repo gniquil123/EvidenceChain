@@ -1,21 +1,21 @@
 #!/usr/bin/env node
-// strip —— 把一个测试用例的关键步骤截图，按先后顺序串成一张可缩放的流程画布（单个 HTML 文件）。
-// 给 AI 用：每做完一个关键步骤，截一张图、写一句「动作 → 结果」交给它；审查者打开 strip.html 一屏看完整个过程。
+// evidence —— 把一个测试用例的关键步骤截图，按先后顺序串成一张可缩放的流程画布（单个 HTML 文件）。
+// 给 AI 用：每做完一个关键步骤，截一张图、写一句「动作 → 结果」交给它；审查者打开 evidence.html 一屏看完整个过程。
 //
-//   node strip.mjs start <用例名> [--id <目录名>] [--cols <列数>]        开始一个用例
-//   node strip.mjs add <图片路径|-> -m "<动作 → 结果>" [--at <时间>]    追加一帧（- 表示从 stdin 读图片字节）
-//   node strip.mjs shot -m "<动作 → 结果>" [--cdp <端口>] [--target <关键字>] [--full]
+//   node evidence.mjs start <用例名> [--id <目录名>] [--cols <列数>]        开始一个用例
+//   node evidence.mjs add <图片路径|-> -m "<动作 → 结果>" [--at <时间>]    追加一帧（- 表示从 stdin 读图片字节）
+//   node evidence.mjs shot -m "<动作 → 结果>" [--cdp <端口>] [--target <关键字>] [--full]
 //                                                                        现场截屏并追加：截调试端口里浏览器的当前页
-//   node strip.mjs edit <序号> [-m "<…>"] [--mark …] [--clear-marks]    改说明 / 标注
-//   node strip.mjs rm <序号>                                             删一帧，后面的序号自动前移
-//   node strip.mjs run [-m "<动作 → 结果>"] -- <命令>                    执行命令，输出记成一帧（编译 / 部署 / 查库这类没有界面的步骤）
-//   node strip.mjs build | open | list                                   重新生成 / 打开 / 列出用例
+//   node evidence.mjs edit <序号> [-m "<…>"] [--mark …] [--clear-marks]    改说明 / 标注
+//   node evidence.mjs rm <序号>                                             删一帧，后面的序号自动前移
+//   node evidence.mjs run [-m "<动作 → 结果>"] -- <命令>                    执行命令，输出记成一帧（编译 / 部署 / 查库这类没有界面的步骤）
+//   node evidence.mjs build | open | list                                   重新生成 / 打开 / 列出用例
 //
 // 说明文字：「→」前是动作（画在箭头上），后是结果（写在图下）；以「!」开头 = 异常帧（标红）。
 //   菜单路径里的分隔用「›」，不要用「→」。例：-m "点击【保存】 → 提示保存成功，编号 SO-001"
 // 标注：--mark x,y,w,h[=说明]，坐标是截图像素（左上角为原点），可以写多个。
-// 目录：<根>/strips/<runId>/{meta.json, strip.jsonl, 001.png…, 001.txt…, strip.html}
-//   根目录：--root > 环境变量 STRIP_ROOT > 当前目录。
+// 目录：<根>/.evidence/<runId>/{meta.json, evidence.jsonl, 001.png…, 001.txt…, evidence.html}
+//   根目录：--root > 环境变量 EVIDENCE_ROOT > 当前目录。
 // 零依赖。Node >= 18；shot 需要 Node >= 22（用到内置 WebSocket）。
 import fs from "node:fs";
 import path from "node:path";
@@ -40,15 +40,15 @@ function fail(msg) {
 function usage(msg) {
   if (msg) console.error(msg + "\n");
   console.error(`用法：
-  node strip.mjs start <用例名> [--id <目录名>] [--cols <列数>]       开始一个用例
-  node strip.mjs add <图片路径|-> -m "<动作 → 结果>" [--at <时间>]   追加一帧（- 表示从 stdin 读图片）
-  node strip.mjs shot -m "<动作 → 结果>" [--cdp <端口>] [--target <关键字>] [--full]
+  node evidence.mjs start <用例名> [--id <目录名>] [--cols <列数>]       开始一个用例
+  node evidence.mjs add <图片路径|-> -m "<动作 → 结果>" [--at <时间>]   追加一帧（- 表示从 stdin 读图片）
+  node evidence.mjs shot -m "<动作 → 结果>" [--cdp <端口>] [--target <关键字>] [--full]
                                                                    现场截屏并追加（截调试端口里浏览器的当前页）
-  node strip.mjs edit <序号> [-m "<…>"] [--mark …] [--clear-marks]   改说明 / 标注
-  node strip.mjs rm <序号>                                            删一帧，后面的序号自动前移
-  node strip.mjs run [-m "<动作 → 结果>"] -- <命令>                    执行命令，输出记成一帧（退出码非 0 自动标红）
-  node strip.mjs build | open | list                                  重新生成 / 打开 / 列出用例
-通用参数：--root <根目录>（默认 ./，或环境变量 STRIP_ROOT）；除 start 外可用 --run <用例目录> 指定用例。
+  node evidence.mjs edit <序号> [-m "<…>"] [--mark …] [--clear-marks]   改说明 / 标注
+  node evidence.mjs rm <序号>                                            删一帧，后面的序号自动前移
+  node evidence.mjs run [-m "<动作 → 结果>"] -- <命令>                    执行命令，输出记成一帧（退出码非 0 自动标红）
+  node evidence.mjs build | open | list                                  重新生成 / 打开 / 列出用例
+通用参数：--root <根目录>（默认 ./，或环境变量 EVIDENCE_ROOT）；除 start 外可用 --run <用例目录> 指定用例。
 说明文字：「→」前是动作（画在箭头上），后是结果（写在图下）；以「!」开头 = 异常帧。菜单路径用「›」分隔。
 标注：--mark x,y,w,h[=说明]，坐标为截图像素（左上角原点），可重复写多个。`);
   process.exit(1);
@@ -113,9 +113,9 @@ function checkAt(flags) {
 
 /* ---------- 存储 ---------- */
 
-const rootDir = (flags) => path.resolve(flags.root || process.env.STRIP_ROOT || process.cwd());
-const stripsDir = (root) => path.join(root, "strips");
-const frameFile = (dir) => path.join(dir, "strip.jsonl");
+const rootDir = (flags) => path.resolve(flags.root || process.env.EVIDENCE_ROOT || process.cwd());
+const evidenceDir = (root) => path.join(root, ".evidence");
+const frameFile = (dir) => path.join(dir, "evidence.jsonl");
 
 function readFrames(dir) {
   const file = frameFile(dir);
@@ -141,19 +141,19 @@ function saveFrames(dir, frames) {
 
 // 当前用例：优先 .current 指针，其次最新的一个
 function currentRun(root) {
-  const base = stripsDir(root);
+  const base = evidenceDir(root);
   const pointer = path.join(base, ".current");
   if (fs.existsSync(pointer)) {
     const dir = path.join(base, fs.readFileSync(pointer, "utf8").trim());
     if (fs.existsSync(path.join(dir, "meta.json"))) return dir;
   }
   const all = listRuns(root);
-  if (!all.length) fail("还没有用例。先执行：node strip.mjs start <用例名>");
+  if (!all.length) fail("还没有用例。先执行：node evidence.mjs start <用例名>");
   return all[all.length - 1].dir;
 }
 
 function listRuns(root) {
-  const base = stripsDir(root);
+  const base = evidenceDir(root);
   if (!fs.existsSync(base)) return [];
   return fs
     .readdirSync(base)
@@ -173,7 +173,7 @@ function sniff(b) {
 
 const pngSize = (b) => (b.length > 24 && b[0] === 0x89 && b[1] === 0x50 ? [b.readUInt32BE(16), b.readUInt32BE(20)] : null);
 
-/* ---------- 生成 strip.html ---------- */
+/* ---------- 生成 evidence.html ---------- */
 
 function build(dir) {
   const meta = JSON.parse(fs.readFileSync(path.join(dir, "meta.json"), "utf8"));
@@ -183,7 +183,7 @@ function build(dir) {
     return { ...f, href: `data:${sniff(buf).mime};base64,${buf.toString("base64")}` };
   });
   const json = JSON.stringify({ meta, frames }).replace(/</g, "\\u003c");
-  fs.writeFileSync(path.join(dir, "strip.html"), fs.readFileSync(TEMPLATE, "utf8").replace("__DATA__", json));
+  fs.writeFileSync(path.join(dir, "evidence.html"), fs.readFileSync(TEMPLATE, "utf8").replace("__DATA__", json));
   return frames.length;
 }
 
@@ -248,11 +248,11 @@ function addTextFrame(dir, { cmd, text, code, ms }, note) {
 
 /* ---------- 浏览器 ---------- */
 
-// 找一个 Chromium 内核的浏览器（Chrome 优先，其次 Edge）；环境变量 STRIP_BROWSER 可指定
+// 找一个 Chromium 内核的浏览器（Chrome 优先，其次 Edge）；环境变量 EVIDENCE_BROWSER 可指定
 function findBrowser() {
   return (
     [
-      process.env.STRIP_BROWSER, process.env.CHROME,
+      process.env.EVIDENCE_BROWSER, process.env.CHROME,
       "C:/Program Files/Google/Chrome/Application/chrome.exe",
       "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe",
       `${process.env.LOCALAPPDATA}/Google/Chrome/Application/chrome.exe`,
@@ -309,7 +309,7 @@ async function cdpConnect({ cdp, target }) {
 function cmdStart({ pos, flags }) {
   const title = pos[0];
   if (!title) usage("start 需要用例名");
-  const base = stripsDir(rootDir(flags));
+  const base = evidenceDir(rootDir(flags));
   const id = flags.id || stamp(new Date());
   const dir = path.join(base, id);
   if (fs.existsSync(dir)) fail(`用例目录已存在：${dir}`);
@@ -325,7 +325,7 @@ function cmdStart({ pos, flags }) {
 
 function cmdAdd({ pos, flags }) {
   const src = pos[0];
-  if (!src) usage('add 用法：node strip.mjs add <图片路径|-> -m "<动作 → 结果>" [--at "YYYY-MM-DD HH:mm:ss"]');
+  if (!src) usage('add 用法：node evidence.mjs add <图片路径|-> -m "<动作 → 结果>" [--at "YYYY-MM-DD HH:mm:ss"]');
   const dir = flags.run ? path.resolve(flags.run) : currentRun(rootDir(flags));
   const note = noteFrom(flags, "add");
   checkAt(flags);
@@ -337,7 +337,7 @@ async function cmdShot({ flags }) {
   const dir = flags.run ? path.resolve(flags.run) : currentRun(rootDir(flags));
   const note = noteFrom(flags, "shot");
   if (flags.wait) await sleep(Number(flags.wait) || 0);
-  const c = await cdpConnect({ cdp: flags.cdp || process.env.STRIP_CDP || "9222", target: flags.target });
+  const c = await cdpConnect({ cdp: flags.cdp || process.env.EVIDENCE_CDP || "9222", target: flags.target });
   let buf;
   try {
     const params = { format: "png" };
@@ -385,7 +385,7 @@ function cmdBuild({ flags }) {                        // 查看器模板改了�
   console.log(`${dir}  ${build(dir)} 帧`);
 }
 
-async function cmdRun({ flags }, cmdline) {           // 命令输出记成一帧；命令自己失败不算 strip 失败
+async function cmdRun({ flags }, cmdline) {           // 命令输出记成一帧；命令自己失败不算工具自身失败
   const dir = flags.run ? path.resolve(flags.run) : currentRun(rootDir(flags));
   const res = await runCommand(cmdline, Number(flags.timeout) || 0);
   const dur = res.ms < 1000 ? `${res.ms} 毫秒` : `${(res.ms / 1000).toFixed(1)} 秒`;
@@ -396,7 +396,7 @@ async function cmdRun({ flags }, cmdline) {           // 命令输出记成一�
 }
 
 function cmdOpen({ flags }) {
-  const html = path.join(flags.run ? path.resolve(flags.run) : currentRun(rootDir(flags)), "strip.html");
+  const html = path.join(flags.run ? path.resolve(flags.run) : currentRun(rootDir(flags)), "evidence.html");
   const browser = findBrowser();
   if (browser) spawn(browser, [html], { detached: true, stdio: "ignore" }).unref();   // 优先 Chromium：旧内核渲染不了
   else if (process.platform === "win32") execSync(`start "" "${html}"`);
@@ -418,9 +418,9 @@ function cmdList({ flags }) {
 function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   const commands = { start: cmdStart, add: cmdAdd, shot: cmdShot, edit: cmdEdit, rm: cmdRm, build: cmdBuild, open: cmdOpen, list: cmdList };
-  if (cmd === "run") {                                // 「--」之后整段都是要执行的命令，不再当 strip 的参数解析
+  if (cmd === "run") {                                // 「--」之后整段都是要执行的命令，不再当工具的参数解析
     const i = rest.indexOf("--");
-    if (i < 0 || i === rest.length - 1) usage('run 用法：node strip.mjs run [-m "<动作 → 结果>"] [--timeout 毫秒] -- <命令>');
+    if (i < 0 || i === rest.length - 1) usage('run 用法：node evidence.mjs run [-m "<动作 → 结果>"] [--timeout 毫秒] -- <命令>');
     return cmdRun(parseArgs(rest.slice(0, i)), rest.slice(i + 1).join(" "));
   }
   if (!commands[cmd] || rest.includes("-h") || rest.includes("--help")) usage(cmd && commands[cmd] ? "" : cmd ? `未知命令：${cmd}` : "");

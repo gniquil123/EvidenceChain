@@ -2,10 +2,10 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**strip** —— 把一个测试用例的关键步骤，按先后顺序串成一张**可缩放的流程画布**（单个 HTML 文件）：每一步一张截图（或一段命令输出），箭头标出做了什么动作，图下写着看到了什么结果。审查的人打开 `strip.html`，一屏看完整个过程，不用读 AI 的文字总结。
+**evidence** —— 把一个测试用例的关键步骤，按先后顺序串成一张**可缩放的流程画布**（单个 HTML 文件）：每一步一张截图（或一段命令输出），箭头标出做了什么动作，图下写着看到了什么结果。审查的人打开 `evidence.html`，一屏看完整个过程，不用读 AI 的文字总结。
 
 - 给 AI 用：AI 每做完一个关键步骤，截一张图、写一句「动作 → 结果」交给它。
-- 给人看：双击 `strip.html`，像看设计稿画布一样滚轮缩放、拖拽平移、点一帧放大。
+- 给人看：双击 `evidence.html`，像看设计稿画布一样滚轮缩放、拖拽平移、点一帧放大。
 - 零依赖：只要 Node（>= 18；`shot` 需要 >= 22）和 Chrome / Edge。
 
 ![全览：8 个步骤一屏排开](docs/overview.png)
@@ -14,7 +14,7 @@
 
 ![放大到异常步骤](docs/focus.png)
 
-> 仓库里的 `EvidenceChain.md` 是整个设想的设计文档（给 AI 用的测试证据链验证器），`strip` 是从中落地的第一个功能：先解决「过程看得见」。
+> 仓库里的 `EvidenceChain.md` 是整个设想的设计文档（给 AI 用的测试证据链验证器），`evidence` 是从中落地的第一个功能：先解决「过程看得见」。
 
 ## 效果
 
@@ -27,26 +27,26 @@
 
 ## 安装
 
-- 下载：到 [Releases](https://github.com/gniquil123/EvidenceChain/releases) 取 `strip-vX.Y.Z.zip`，解压到任意目录。Releases 里还有 `strip-demo-*.html`（模拟数据的示例，双击就能看效果）和 `strip-selftest-*.html`（工具自己给自己做的自测记录）。
+- 下载：到 [Releases](https://github.com/gniquil123/EvidenceChain/releases) 取 `evidence-vX.Y.Z.zip`，解压到任意目录。Releases 里还有 `evidence-demo-*.html`（模拟数据的示例，双击就能看效果）和 `evidence-selftest-*.html`（工具自己给自己做的自测记录）。
 - 或克隆：`git clone https://github.com/gniquil123/EvidenceChain.git`
 
-真正需要的只有两个文件，放在同一目录：`strip.mjs`（命令行）和 `viewer.html`（查看器模板）。下文命令里的 `strip.mjs` 都指它。
+真正需要的只有两个文件，放在同一目录：`evidence.mjs`（命令行）和 `viewer.html`（查看器模板）。下文命令里的 `evidence.mjs` 都指它。
 
 ## 命令
 
 ```bash
-node strip.mjs start <用例名> [--id <目录名>] [--cols <列数>]        # 开始一个用例
-node strip.mjs shot   -m "<动作 → 结果>" [--cdp <端口>] [--target <关键字>] [--full] [--mark …]
+node evidence.mjs start <用例名> [--id <目录名>] [--cols <列数>]        # 开始一个用例
+node evidence.mjs shot   -m "<动作 → 结果>" [--cdp <端口>] [--target <关键字>] [--full] [--mark …]
                                                                       # 现场截屏并追加（截浏览器调试端口里的当前页）
-node strip.mjs add    <图片路径|-> -m "<动作 → 结果>" [--at <时间>] [--mark …]
+node evidence.mjs add    <图片路径|-> -m "<动作 → 结果>" [--at <时间>] [--mark …]
                                                                       # 追加一张已有截图（- 表示从 stdin 读图片字节）
-node strip.mjs run    [-m "<动作 → 结果>"] -- <命令>                   # 执行命令，输出记成一帧（退出码非 0 自动标红）
-node strip.mjs edit   <序号> [-m "<…>"] [--mark …] [--clear-marks]    # 改说明 / 标注
-node strip.mjs rm     <序号>                                            # 删一帧，后面的序号自动前移
-node strip.mjs build | open | list                                      # 重新生成 / 打开 / 列出用例
+node evidence.mjs run    [-m "<动作 → 结果>"] -- <命令>                   # 执行命令，输出记成一帧（退出码非 0 自动标红）
+node evidence.mjs edit   <序号> [-m "<…>"] [--mark …] [--clear-marks]    # 改说明 / 标注
+node evidence.mjs rm     <序号>                                            # 删一帧，后面的序号自动前移
+node evidence.mjs build | open | list                                      # 重新生成 / 打开 / 列出用例
 ```
 
-通用参数：`--root <根目录>` 指定用例放在哪（默认当前目录，也可用环境变量 `STRIP_ROOT`）；除 `start` 外都能用 `--run <用例目录>` 指定用例。目录结构是 `<根>/strips/<runId>/{meta.json, strip.jsonl, 001.png…, 001.txt…, strip.html}`。
+通用参数：`--root <根目录>` 指定用例放在哪（默认当前目录，也可用环境变量 `EVIDENCE_ROOT`）；除 `start` 外都能用 `--run <用例目录>` 指定用例。目录结构是 `<根>/.evidence/<runId>/{meta.json, evidence.jsonl, 001.png…, 001.txt…, evidence.html}`。
 
 ## 说明文字约定（唯一的格式要求）
 
@@ -77,7 +77,7 @@ node strip.mjs build | open | list                                      # 重新
 | `P` 或「演示」 | 全屏演示模式，逐帧讲 |
 | 「导出 PNG」 | 整张画布存成一张图 |
 | `?` | 图例和快捷键 |
-| 地址栏 `strip.html#5` | 直接打开第 5 帧的放大视图 |
+| 地址栏 `evidence.html#5` | 直接打开第 5 帧的放大视图 |
 
 ## AI 怎么接入（按截图来源选一种）
 
@@ -90,14 +90,14 @@ await nodeRepl.emitImage(png);
 ```
 
 ```bash
-node strip.mjs add "<上面工具结果里的 png 路径>" -m "点击【保存】 → 提示保存成功"
+node evidence.mjs add "<上面工具结果里的 png 路径>" -m "点击【保存】 → 提示保存成功"
 ```
 
 **2. 任何开了调试端口的 Chrome / Edge**——一条命令完成截屏加记录：
 
 ```bash
 # 启动浏览器时带上 --remote-debugging-port=9222
-node strip.mjs shot -m "点击【审核】 → 状态变已审核" --cdp 9222 --target "销售订单"
+node evidence.mjs shot -m "点击【审核】 → 状态变已审核" --cdp 9222 --target "销售订单"
 ```
 
 `--target` 用 URL 或标题的关键字指定截哪个页面；指定了就必须命中，否则报错退出，不会悄悄截成别的页面。`--full` 截整页。
@@ -105,33 +105,33 @@ node strip.mjs shot -m "点击【审核】 → 状态变已审核" --cdp 9222 --
 **3. 已有截图文件，或别的工具产出的图片字节**：
 
 ```bash
-node strip.mjs add ./shots/03.png -m "…"
-some-tool | node strip.mjs add - -m "…"          # 从 stdin 读
+node evidence.mjs add ./shots/03.png -m "…"
+some-tool | node evidence.mjs add - -m "…"          # 从 stdin 读
 ```
 
 **4. 没有界面的步骤（编译、部署、查库、调接口）**：
 
 ```bash
-node strip.mjs run -m "编译 → 成功，0 个警告" -- dotnet build -nologo -v:q
-node strip.mjs run -- sqlcmd -S . -d MyDb -Q "select count(*) from SO_SalesOrder"
+node evidence.mjs run -m "编译 → 成功，0 个警告" -- dotnet build -nologo -v:q
+node evidence.mjs run -- sqlcmd -S . -d MyDb -Q "select count(*) from SO_SalesOrder"
 ```
 
 输出头 10 行和尾 18 行画在画布上，完整的存成 `NNN.txt`。
 
 ## 可直接粘贴给 AI 的指令
 
-把 `<strip目录>` 换成你放 `strip.mjs` 的目录：
+把 `<工具目录>` 换成你放 `evidence.mjs` 的目录：
 
 ```
-做验证时用 strip 记录过程（工具在 <strip目录>，零依赖）：
-1. 开始时执行：node <strip目录>/strip.mjs start "<用例名>"
+做验证时用 evidence 记录过程（工具在 <工具目录>，零依赖）：
+1. 开始时执行：node <工具目录>/evidence.mjs start "<用例名>"
 2. 每做完一个关键步骤，截一张图并记录：
-   node <strip目录>/strip.mjs add <截图路径> -m "<动作> → <截图里看得见的结果>"
+   node <工具目录>/evidence.mjs add <截图路径> -m "<动作> → <截图里看得见的结果>"
    界面报错、结果不符预期的步骤，说明以「!」开头。
-   编译 / 部署 / 查库这类命令用：node <strip目录>/strip.mjs run -m "<动作> → <结果>" -- <命令>
+   编译 / 部署 / 查库这类命令用：node <工具目录>/evidence.mjs run -m "<动作> → <结果>" -- <命令>
 3. 「结果」只写截图或输出里确实看得见的内容，不要写推测。
-4. 结束时执行 node <strip目录>/strip.mjs open，并把 strip.html 的路径贴给我。
-5. 最终回复里不要用文字总结「验证通过」，一切以 strip 里的帧为准。
+4. 结束时执行 node <工具目录>/evidence.mjs open，并把 evidence.html 的路径贴给我。
+5. 最终回复里不要用文字总结「验证通过」，一切以 evidence 里的帧为准。
 ```
 
 ## 自测
@@ -140,7 +140,7 @@ node strip.mjs run -- sqlcmd -S . -d MyDb -Q "select count(*) from SO_SalesOrder
 node selftest/selftest.mjs
 ```
 
-它会起一个真实的无头 Chrome，发真实的鼠标 / 键盘事件操作 `strip.html`，每个检查点的截图都用 `strip shot` 收进 `selftest/strips/selftest/strip.html`——自测记录本身就是这个工具的一份成品。退出码 0 表示全部通过（40 项：18 项浏览器交互 + 22 项命令行）。
+它会起一个真实的无头 Chrome，发真实的鼠标 / 键盘事件操作 `evidence.html`，每个检查点的截图都用 `evidence shot` 收进 `selftest/.evidence/selftest/evidence.html`——自测记录本身就是这个工具的一份成品。退出码 0 表示全部通过（40 项：18 项浏览器交互 + 22 项命令行）。
 
 重新生成模拟数据示例：`node demo/make-demo.mjs`（用无头 Chrome 把 `demo/mock.html` 的 8 个状态截成图）。
 
@@ -149,8 +149,8 @@ node selftest/selftest.mjs
 - 截图原样内嵌进 HTML，不压缩。30 张 1080p 的图约 10 MB；嫌大就让截图端出 JPEG。
 - 「变化区域」是像素比对：整页都变了（比如跳转到新页面）时不画，避免满屏都是黄块；页面里有动画或闪烁光标时会有一些小噪块，按 `D` 可以关掉。
 - 文本帧（`run`）在 Windows 上由 cmd.exe 执行命令；需要 bash 语法时写成 `-- bash -c "…"`。
-- 用例目录（`strips/`）默认建在当前目录，记得别把它提交进代码库。
-- `strip.html` 依赖较新的浏览器（Chrome / Edge / Firefox 近几年的版本，只在 Chromium 内核上测过）；`open` 命令会优先找 Chrome。
+- 用例目录（`.evidence/`）默认建在当前目录，记得别把它提交进代码库。
+- `evidence.html` 依赖较新的浏览器（Chrome / Edge / Firefox 近几年的版本，只在 Chromium 内核上测过）；`open` 命令会优先找 Chrome。
 - 自测是在无头浏览器里跑的：真实窗口里的操作手感、`shot` 对手动启动的 Chrome、`run` 对 GBK 编码输出的解码，都没有实测过。
 
 ## 协议

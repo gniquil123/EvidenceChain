@@ -1,4 +1,4 @@
-// 生成 demo：用无头 Chrome 把 mock.html 的 8 个状态各截一张图，再用 strip.mjs 串成一个用例。
+// 生成 demo：用无头 Chrome 把 mock.html 的 8 个状态各截一张图，再用 evidence.mjs 串成一个用例。
 // 用法：node demo/make-demo.mjs        （浏览器路径可用环境变量 CHROME 覆盖）
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -7,9 +7,9 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const STRIP = path.join(here, "..", "strip.mjs");
+const TOOL = path.join(here, "..", "evidence.mjs");
 const SHOTS = path.join(here, "shots");
-const RUN = path.join(here, "strips", "demo-sales-order");
+const RUN = path.join(here, ".evidence", "demo-sales-order");
 const MOCK = pathToFileURL(path.join(here, "mock.html")).href;
 
 const CASE = {
@@ -40,7 +40,7 @@ function findChrome() {
 }
 
 function shot(chrome, url, out) {
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "strip-demo-"));   // 独立 profile，不碰正在运行的浏览器
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "ev-demo-"));   // 独立 profile，不碰正在运行的浏览器
   try {
     execFileSync(chrome, ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=1",
       "--window-size=1440,900", "--virtual-time-budget=3000", "--no-first-run", "--no-default-browser-check",
@@ -52,7 +52,7 @@ function shot(chrome, url, out) {
   }
 }
 
-const strip = (...args) => execFileSync(process.execPath, [STRIP, ...args], { cwd: here, encoding: "utf8" }).trim();
+const ev = (...args) => execFileSync(process.execPath, [TOOL, ...args], { cwd: here, encoding: "utf8" }).trim();
 
 fs.mkdirSync(SHOTS, { recursive: true });
 const chrome = findChrome();
@@ -64,8 +64,8 @@ CASE.steps.forEach((_, i) => {
 });
 
 fs.rmSync(RUN, { recursive: true, force: true });                           // demo 产物，可重复生成
-console.log(strip("start", CASE.title, "--id", CASE.id));
+console.log(ev("start", CASE.title, "--id", CASE.id));
 CASE.steps.forEach(([at, note, marks = []], i) => {
-  console.log(strip("add", path.join(SHOTS, `${String(i + 1).padStart(2, "0")}.png`), "--at", at, "-m", note, ...marks.flatMap((m) => ["--mark", m])));
+  console.log(ev("add", path.join(SHOTS, `${String(i + 1).padStart(2, "0")}.png`), "--at", at, "-m", note, ...marks.flatMap((m) => ["--mark", m])));
 });
-console.log("\n完成：" + path.join(RUN, "strip.html") + `（${(fs.statSync(path.join(RUN, "strip.html")).size / 1024).toFixed(0)} KB）`);
+console.log("\n完成：" + path.join(RUN, "evidence.html") + `（${(fs.statSync(path.join(RUN, "evidence.html")).size / 1024).toFixed(0)} KB）`);

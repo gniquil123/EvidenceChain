@@ -1,5 +1,5 @@
-// strip 的自测：起一个真实的无头 Chrome，发真实的鼠标 / 键盘事件操作 strip.html，
-// 每一步的断言结果和截图都用 strip 自己（strip shot）记进 selftest/strips/selftest/strip.html。
+// EvidenceChain 的自测：起一个真实的无头 Chrome，发真实的鼠标 / 键盘事件操作 evidence.html，
+// 每一步的断言结果和截图都用工具自己（evidence shot）记进 selftest/.evidence/selftest/evidence.html。
 //
 //   node selftest/selftest.mjs        退出码 0 = 全部通过
 import { spawn, spawnSync } from "node:child_process";
@@ -8,13 +8,13 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { cdpConnect, findBrowser } from "../strip.mjs";
+import { cdpConnect, findBrowser } from "../evidence.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, "..");
-const STRIP = path.join(ROOT, "strip.mjs");
-const RUN = path.join(here, "strips", "selftest");
-const DEMO_FILE = path.join(ROOT, "demo", "strips", "demo-sales-order", "strip.html");
+const TOOL = path.join(ROOT, "evidence.mjs");
+const RUN = path.join(here, ".evidence", "selftest");
+const DEMO_FILE = path.join(ROOT, "demo", ".evidence", "demo-sales-order", "evidence.html");
 const DEMO = pathToFileURL(DEMO_FILE).href;
 const LOG = path.join(here, "log.html");
 const SHOTS = path.join(ROOT, "demo", "shots");
@@ -35,9 +35,9 @@ function check(id, name, pass, detail) {
   return !!pass;
 }
 
-// 跑 strip 命令行；默认落在自测目录
-function strip(args, { root = here, input } = {}) {
-  const r = spawnSync(process.execPath, [STRIP, ...args, "--root", root], { encoding: "utf8", input, cwd: ROOT });
+// 跑命令行；默认落在自测目录
+function runTool(args, { root = here, input } = {}) {
+  const r = spawnSync(process.execPath, [TOOL, ...args, "--root", root], { encoding: "utf8", input, cwd: ROOT });
   return { code: r.status, out: (r.stdout || "").trim(), err: (r.stderr || "").trim() };
 }
 
@@ -57,14 +57,14 @@ async function main() {
     console.log("demo 还没生成，先跑 demo/make-demo.mjs …");
     spawnSync(process.execPath, [path.join(ROOT, "demo", "make-demo.mjs")], { stdio: "ignore" });
   }
-  strip(["build", "--run", path.dirname(DEMO_FILE)]);      // 被测页面按当前模板重新生成：测的才是现在的查看器
+  runTool(["build", "--run", path.dirname(DEMO_FILE)]);      // 被测页面按当前模板重新生成：测的才是现在的查看器
   const browser = findBrowser();
-  if (!browser) return console.error("找不到 Chrome / Edge，可用环境变量 STRIP_BROWSER 指定");
+  if (!browser) return console.error("找不到 Chrome / Edge，可用环境变量 EVIDENCE_BROWSER 指定");
 
   // ---- 起浏览器（独立 profile，不碰正在运行的浏览器）
   const PORT = await freePort();
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "strip-selftest-"));
-  const dl = fs.mkdtempSync(path.join(os.tmpdir(), "strip-selftest-dl-"));
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "ev-selftest-"));
+  const dl = fs.mkdtempSync(path.join(os.tmpdir(), "ev-selftest-dl-"));
   const chrome = spawn(browser, ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=1",
     `--window-size=${W},${H}`, `--remote-debugging-port=${PORT}`, `--user-data-dir=${profile}`, "--no-first-run",
     "--no-default-browser-check", DEMO], { stdio: "ignore" });
@@ -81,7 +81,7 @@ async function main() {
     if (i > 100) return console.error("浏览器调试端口 10 秒内没起来");
     await sleep(100);
   }
-  const c = await cdpConnect({ cdp: String(PORT), target: "strip.html" });
+  const c = await cdpConnect({ cdp: String(PORT), target: "evidence.html" });
 
   // ---- 页面读取与输入
   const ev = (expression) => c.send("Runtime.evaluate", { expression, returnByValue: true }).then((r) => r.result.value);
@@ -90,7 +90,7 @@ async function main() {
     vb: document.getElementById("board").getAttribute("viewBox").split(" ").map(Number),
     present: document.body.classList.contains("present"), help: getComputedStyle(document.getElementById("help")).display,
     diff: document.querySelector(".diff") ? document.querySelector(".diff").getAttribute("display") : "none",
-    frames: document.querySelectorAll(".frame").length, canvas: window.__strip.canvas(), iw: innerWidth, ih: innerHeight })`).then(JSON.parse);
+    frames: document.querySelectorAll(".frame").length, canvas: window.__evidence.canvas(), iw: innerWidth, ih: innerHeight })`).then(JSON.parse);
   const rectOf = (sel) => ev(`(function () {
     var e = document.querySelector(${JSON.stringify(sel)});
     if (!e) return "";
@@ -149,11 +149,11 @@ async function main() {
     return r ? [`${r.x - 2},${r.y - 2},${r.w + 4},${r.h + 4}=${note}`] : [];
   };
 
-  // ---- 开始记录：这一步之后，每个检查点的截图都由 strip shot 自己收
+  // ---- 开始记录：这一步之后，每个检查点的截图都由 ev shot 自己收
   fs.rmSync(RUN, { recursive: true, force: true });
-  console.log(strip(["start", "strip 自测：真实浏览器里操作 strip.html", "--id", "selftest"]).out);
+  console.log(runTool(["start", "EvidenceChain 自测：真实浏览器里操作 evidence.html", "--id", "selftest"]).out);
   async function evidence(pass, note, marks = []) {
-    const r = strip(["shot", "-m", (pass ? "" : "!") + note, "--cdp", String(PORT), "--target", "strip.html", ...marks.filter(Boolean).flatMap((m) => ["--mark", m])]);
+    const r = runTool(["shot", "-m", (pass ? "" : "!") + note, "--cdp", String(PORT), "--target", "evidence.html", ...marks.filter(Boolean).flatMap((m) => ["--mark", m])]);
     if (r.code !== 0) console.error("  截图失败：" + r.err);
     return r;
   }
@@ -163,7 +163,7 @@ async function main() {
 
   // ===== 浏览器交互 =====
   let ok = check("T01", "打开即全览", s.cur === "全览" && s.hash === "" && s.frames === 8 && /%$/.test(s.pct), `cur=${s.cur} hash="${s.hash}" 帧=${s.frames} 比例=${s.pct}`);
-  await evidence(ok, `无头 Chrome 打开 demo 的 strip.html → ${s.pct} 全览，8 帧排成 ${s.canvas.cols} 列，箭头连出 1→8，第 7 步红色`, [await mark("#pct", "自动适应屏幕的比例"), await mark("#cur", "全览")]);
+  await evidence(ok, `无头 Chrome 打开 demo 的 evidence.html → ${s.pct} 全览，8 帧排成 ${s.canvas.cols} 列，箭头连出 1→8，第 7 步红色`, [await mark("#pct", "自动适应屏幕的比例"), await mark("#cur", "全览")]);
 
   const b = s;
   await wheel(800, 450, -120, 4);
@@ -243,7 +243,7 @@ async function main() {
   await settle();
   s = await state();
   ok = check("T15", "地址栏带 #5 直达第 5 帧", s.cur === "5 / 8" && s.hash === "#5", `cur=${s.cur} hash=${s.hash}`);
-  await evidence(ok, "地址栏直接打开 strip.html#5 → 不经全览，直接放大到第 5 帧", [await mark("#cur", "直达 5 / 8")]);
+  await evidence(ok, "地址栏直接打开 evidence.html#5 → 不经全览，直接放大到第 5 帧", [await mark("#cur", "直达 5 / 8")]);
 
   await key("Escape");
   s = await until((x) => x.cur === "全览");
@@ -281,16 +281,16 @@ async function main() {
   }
   const size = file && pngSize(fs.readFileSync(file)), cv = (await state()).canvas;
   ok = check("T18", "「导出 PNG」得到整张画布", !!(file && size && size[0] === Math.round(cv.w) && size[1] === Math.round(cv.h)), file ? `${path.basename(file)}  ${size[0]}×${size[1]}（画布 ${cv.w.toFixed(0)}×${cv.h.toFixed(0)}）` : "15 秒内没有文件下载");
-  if (file) console.log(strip(["add", file, "-m", `点工具栏「导出 PNG」→ 得到整张画布的一张 PNG（${size[0]}×${size[1]}），可直接贴进文档或发群`]).out);
+  if (file) console.log(runTool(["add", file, "-m", `点工具栏「导出 PNG」→ 得到整张画布的一张 PNG（${size[0]}×${size[1]}），可直接贴进文档或发群`]).out);
 
   // ===== 命令行 =====
   const T = path.join(here, ".tmp-cli");
-  const cli = (args, input) => strip(args, { root: T, input });
-  const read = () => fs.readFileSync(path.join(T, "strips", "c", "strip.jsonl"), "utf8").split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
-  const files = () => fs.readdirSync(path.join(T, "strips", "c")).filter((f) => /\.(png|jpg)$/.test(f)).sort();
+  const cli = (args, input) => runTool(args, { root: T, input });
+  const read = () => fs.readFileSync(path.join(T, ".evidence", "c", "evidence.jsonl"), "utf8").split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
+  const files = () => fs.readdirSync(path.join(T, ".evidence", "c")).filter((f) => /\.(png|jpg)$/.test(f)).sort();
 
   let r = cli(["start", "命令行自测", "--id", "c"]);
-  check("C01", "start 建用例目录", r.code === 0 && fs.existsSync(path.join(T, "strips", "c", "meta.json")) && fs.existsSync(path.join(T, "strips", "c", "strip.html")), r.out);
+  check("C01", "start 建用例目录", r.code === 0 && fs.existsSync(path.join(T, ".evidence", "c", "meta.json")) && fs.existsSync(path.join(T, ".evidence", "c", "evidence.html")), r.out);
   r = cli(["start", "重复的 id", "--id", "c"]);
   check("C02", "start 重复 id 被拒", r.code === 1, r.err);
   r = cli(["add", path.join(SHOTS, "01.png"), "-m", "点击【新增】 → 打开空白单据"]);
@@ -316,60 +316,60 @@ async function main() {
   check("C12", "edit 不存在的序号被拒", r.code === 1, r.err);
   r = cli(["rm", "2"]);
   rows = read();
-  check("C13", "rm 删帧并重排编号和文件名", r.code === 0 && rows.length === 2 && rows[0].seq === 1 && rows[1].seq === 2 && rows[1].file === "002.png" && rows[1].action === "改后的动作" && !fs.existsSync(path.join(T, "strips", "c", "003.png")) && files().join() === "001.png,002.png", `${r.out}；文件：${files().join()}`);
+  check("C13", "rm 删帧并重排编号和文件名", r.code === 0 && rows.length === 2 && rows[0].seq === 1 && rows[1].seq === 2 && rows[1].file === "002.png" && rows[1].action === "改后的动作" && !fs.existsSync(path.join(T, ".evidence", "c", "003.png")) && files().join() === "001.png,002.png", `${r.out}；文件：${files().join()}`);
   r = cli(["list"]);
   check("C14", "list 列出用例", r.code === 0 && r.out.includes("2 帧") && r.out.includes("命令行自测"), r.out);
   r = cli(["build"]);
-  check("C15", "build 重新生成 strip.html", r.code === 0 && fs.readFileSync(path.join(T, "strips", "c", "strip.html"), "utf8").includes("改后的结果"), r.out);
+  check("C15", "build 重新生成 evidence.html", r.code === 0 && fs.readFileSync(path.join(T, ".evidence", "c", "evidence.html"), "utf8").includes("改后的结果"), r.out);
   r = cli(["shot", "-m", "a → b", "--cdp", "1"]);
   check("C16", "shot 连不上调试端口时退出码 1", r.code === 1 && r.err.includes("连不上"), r.err);
-  r = strip(["shot", "-m", "a → b", "--cdp", String(PORT), "--target", "__没有这个页面__"]);
+  r = runTool(["shot", "-m", "a → b", "--cdp", String(PORT), "--target", "__没有这个页面__"]);
   check("C17", "shot 找不到目标页面时退出码 1", r.code === 1 && r.err.includes("没有 URL"), r.err);
-  r = strip(["add", path.join(SHOTS, "01.png"), "-m", "a → b"], { root: path.join(here, ".tmp-cli", "empty") });
+  r = runTool(["add", path.join(SHOTS, "01.png"), "-m", "a → b"], { root: path.join(here, ".tmp-cli", "empty") });
   check("C18", "还没有用例时 add 报错", r.code === 1 && r.err.includes("还没有用例"), r.err);
 
-  // ===== 命令输出帧：strip run（直接记进自测记录本身）=====
-  const own = () => fs.readFileSync(path.join(RUN, "strip.jsonl"), "utf8").split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
+  // ===== 命令输出帧：ev run（直接记进自测记录本身）=====
+  const own = () => fs.readFileSync(path.join(RUN, "evidence.jsonl"), "utf8").split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
   const runCmd = (cmdline, m) => {
-    const args = [STRIP, "run", "--root", here];
+    const args = [TOOL, "run", "--root", here];
     if (m) args.push("-m", m);
     args.push("--", cmdline);
     const x = spawnSync(process.execPath, args, { encoding: "utf8", cwd: ROOT });
     return { code: x.status, out: (x.stdout || "").trim(), err: (x.stderr || "").trim() };
   };
   const n0 = own().length;
-  r = runCmd("node strip.mjs list --root selftest", `用 strip run 列出当前用例 → 自测记录里已有 ${n0} 帧`);   // 用相对路径：记录里不出现本机目录
+  r = runCmd("node evidence.mjs list --root selftest", `用 evidence run 列出当前用例 → 自测记录里已有 ${n0} 帧`);   // 用相对路径：记录里不出现本机目录
   let last = own().slice(-1)[0];
   check("C19", "run 把命令输出记成文本帧", r.code === 0 && own().length === n0 + 1 && last.type === "text" && last.exitCode === 0 && !last.abnormal && last.lines.some((l) => l.includes(`${n0} 帧`)) && fs.existsSync(path.join(RUN, last.file)), r.out);
   r = runCmd(`node -e "console.error('模拟：编译失败');process.exit(3)"`);
   last = own().slice(-1)[0];
-  check("C20", "run 的命令失败：记为异常帧，strip 自己退出码 0", r.code === 0 && last.exitCode === 3 && last.abnormal && last.action.startsWith("执行 ") && last.result.startsWith("退出码 3"), r.out);
+  check("C20", "run 的命令失败：记为异常帧，ev 自己退出码 0", r.code === 0 && last.exitCode === 3 && last.abnormal && last.action.startsWith("执行 ") && last.result.startsWith("退出码 3"), r.out);
   r = runCmd(`node -e "for(let i=1;i<=100;i++)console.log('line '+i)"`, "输出 100 行的长日志 → 画布上只留头 10 行和尾 18 行");
   last = own().slice(-1)[0];
   check("C21", "run 长输出截断，完整内容留在 .txt", r.code === 0 && last.lines.length === 29 && last.lines.some((l) => l.includes("省略 72 行")) && fs.readFileSync(path.join(RUN, last.file), "utf8").trim().split("\n").length === 100, `画布上 ${last.lines.length} 行`);
-  r = strip(["run"]);
+  r = runTool(["run"]);
   check("C22", "run 不带命令退出码 1", r.code === 1, r.err.split("\n")[0]);
 
   // ===== 把全部结果画成一页，截成最后一帧 =====
   const passed = results.filter((x) => x.pass).length;
   const esc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
-  fs.writeFileSync(LOG, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>strip 自测结果</title>
+  fs.writeFileSync(LOG, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>EvidenceChain 自测结果</title>
 <style>body{margin:0;padding:22px 28px;box-sizing:border-box;background:#1E2126;color:#D7DBE0;font:16px/1.7 Consolas,"Microsoft YaHei",monospace;column-count:3;column-gap:40px}
 h1{font-size:19px;margin:0 0 12px;color:#fff;column-span:all}.p{color:#5BD67A;break-inside:avoid}.f{color:#FF7B72}.s{color:#8B939E}</style></head>
-<body><h1>strip 自测 ${new Date().toISOString().slice(0, 10)}　通过 ${passed} / ${results.length}</h1>
+<body><h1>EvidenceChain 自测 ${new Date().toISOString().slice(0, 10)}　通过 ${passed} / ${results.length}</h1>
 ${results.map((x) => `<div class="${x.pass ? "p" : "f"}">${x.pass ? "PASS" : "FAIL"}  ${esc(x.id)}  ${esc(x.name)}${x.detail ? `<span class="s">  — ${esc(x.detail)}</span>` : ""}</div>`).join("\n")}
 </body></html>`);
   await c.send("Page.navigate", { url: pathToFileURL(LOG).href });
   for (let i = 0; i < 50; i++) { if (await ev('document.readyState === "complete" && !!document.querySelector(".f, .p")')) break; await sleep(100); }
   await sleep(500);
   await c.send("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
-  console.log(strip(["shot", "-m", `跑完全部检查 → ${results.length} 项里 ${passed} 项通过${passed === results.length ? "" : `，${results.length - passed} 项失败`}`, "--cdp", String(PORT), "--target", "log.html", "--full"]).out);     // --full：整页截图，顺带测掉这个选项
+  console.log(runTool(["shot", "-m", `跑完全部检查 → ${results.length} 项里 ${passed} 项通过${passed === results.length ? "" : `，${results.length - passed} 项失败`}`, "--cdp", String(PORT), "--target", "log.html", "--full"]).out);     // --full：整页截图，顺带测掉这个选项
 
   c.close();
   chrome.kill();
   await sleep(800);
   cleanup();
-  console.log(`\n自测记录：${path.join(RUN, "strip.html")}`);
+  console.log(`\n自测记录：${path.join(RUN, "evidence.html")}`);
   console.log(`结果：通过 ${passed} / ${results.length}`);
   process.exit(passed === results.length ? 0 : 1);
 }
