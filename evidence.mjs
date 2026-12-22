@@ -160,13 +160,14 @@ function saveConfig(root, cfg) {
   return clean;
 }
 
-// 每帧必须挂靠验收点：把 -c 解析成编号并校验存在
+// 每帧必须挂靠验收点：把 -c 解析成编号并校验存在；报错时列出这条链有哪些验收点
 function claimFrom(flags, meta) {
   const ids = [...new Set((flags.claim || []).flatMap((s) => String(s).split(",")).map((s) => s.trim()).filter(Boolean))];
-  if (!ids.length) fail("每帧必须挂靠验收点：加 -c <编号>（如 -c C1，多个用逗号分隔 C1,C2）");
-  const known = new Set((meta.claims || []).map((c) => c.id));
-  const bad = ids.filter((id) => !known.has(id));
-  if (bad.length) fail(`验收点 ${bad.join("、")} 不存在。这条链登记的是：${(meta.claims || []).map((c) => `${c.id} ${c.text}`).join("；")}`);
+  const claims = meta.claims || [];
+  const list = claims.map((c) => `${c.id} ${c.text}`).join("；");
+  if (!ids.length) fail(`每帧必须挂靠验收点：加 -c <编号>（如 -c C1，多个用逗号分隔 -c C1,C2）。这条链登记了：${list || "（无）"}`);
+  const bad = ids.filter((id) => !claims.some((c) => c.id === id));
+  if (bad.length) fail(`验收点 ${bad.join("、")} 不存在。这条链登记的是：${list}。怎么改：-c 用上面列出的编号`);
   return ids;
 }
 
@@ -341,14 +342,20 @@ async function cdpConnect({ cdp, target }) {
   try {
     pages = await (await fetch(base + "/json/list")).json();
   } catch (e) {
-    return fail(`连不上调试端口 ${base}（${e.message}）。浏览器要用 --remote-debugging-port=<端口> 启动`);
+    return fail(`连不上调试端口 ${base}（${e.message}）。\n怎么改：先把浏览器带上调试端口启动，例如 chrome --remote-debugging-port=9222，然后 shot 默认连 9222（可用 --cdp 换端口）`);
   }
   pages = (Array.isArray(pages) ? pages : []).filter((t) => t.type === "page" && t.webSocketDebuggerUrl);
   // 指定了 --target 就必须命中：宁可报错，也不能悄悄截成别的页面
   const page = target
     ? pages.find((t) => (t.url || "").includes(target) || (t.title || "").includes(target))
     : pages.find((t) => !/^devtools:/.test(t.url || "")) || pages[0];
-  if (!page) return fail(target ? `没有 URL 或标题包含「${target}」的页面` : "浏览器里没有打开的页面");
+  if (!page) {
+    const shown = (Array.isArray(pages) ? pages : []).filter((t) => t.type === "page").slice(0, 6)
+      .map((t) => `  - ${(t.title || "无标题").slice(0, 40)}  ${String(t.url).slice(0, 70)}`).join("\n");
+    return fail(target
+      ? `没有 URL 或标题包含「${target}」的页面。\n当前打开的页面：\n${shown || "  （无）"}\n怎么改：换 --target 的关键字，或省略 --target 截当前活动页`
+      : "浏览器里没有打开的页面");
+  }
   const ws = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((ok, no) => {
     ws.onopen = ok;
@@ -386,9 +393,9 @@ function cmdStart({ pos, flags }) {
   const base = evidenceDir(root);
   const id = flags.id || stamp(new Date());
   const dir = path.join(base, id);
-  if (fs.existsSync(dir)) fail(`用例目录已存在：${dir}`);
+  if (fs.existsSync(dir)) fail(`用例目录已存在：${dir}\n怎么改：换一个 --id；要给已有用例继续加帧，直接 add / shot（不加 --run 会自动落到最新的链）`);
   const cols = Number(flags.cols || cfg.cols || 0);
-  if (cols && !(Number.isInteger(cols) && cols > 0)) fail("--cols 必须是正整数");
+  if (cols && !(Number.isInteger(cols) && cols > 0)) fail(`--cols 必须是正整数（如 --cols 4，收到：${flags.cols}）`);
   fs.mkdirSync(dir, { recursive: true });
   const claims = texts.map((text, i) => ({ id: `C${i + 1}`, text }));
   fs.writeFileSync(path.join(dir, "meta.json"), JSON.stringify({ id, title, startedAt: fmt(new Date()), cols, need, claims }, null, 2));
@@ -407,7 +414,12 @@ function cmdAdd({ pos, flags }) {
   const note = noteFrom(flags, "add");
   const claims = claimFrom(flags, meta);
   checkAt(flags);
-  const buf = src === "-" ? fs.readFileSync(0) : fs.readFileSync(src);
+  let buf;
+  if (src === "-") buf = fs.readFileSync(0);
+  else {
+    if (!fs.existsSync(src)) fail(`找不到图片文件：${src}\n怎么改：确认路径（相对路径按当前目录解析）；也可以用 - 从 stdin 读图片字节`);
+    buf = fs.readFileSync(src);
+  }
   addFrame(dir, buf, note, { at: flags.at, marks: parseMarks(flags.mark), claims });
 }
 
@@ -439,7 +451,7 @@ function cmdEdit({ pos, flags }) {
   const meta = readMeta(dir);
   const frames = readFrames(dir);
   const f = frames.find((x) => x.seq === Number(pos[0]));
-  if (!f) fail(`没有第 ${pos[0] || "?"} 帧（共 ${frames.length} 帧）`);
+  if (!f) fail(`没有第 ${pos[0] || "?"} 帧。有效序号是 1 到 ${frames.length}（node evidence.mjs list 或打开画布可对照）`);
   const note = flags.m ? noteFrom(flags, "edit") : null;
   if (meta.finishedAt) {
     if (note && note.abnormal !== f.abnormal) fail("已封板的链不允许改异常标记（规范 2.3：例外必须保留）");
@@ -460,7 +472,7 @@ function cmdRm({ pos, flags }) {
   const meta = ensureOpen(dir);
   const frames = readFrames(dir);
   const f = frames.find((x) => x.seq === Number(pos[0]));
-  if (!f) fail(`没有第 ${pos[0] || "?"} 帧（共 ${frames.length} 帧）`);
+  if (!f) fail(`没有第 ${pos[0] || "?"} 帧。有效序号是 1 到 ${frames.length}（node evidence.mjs list 或打开画布可对照）`);
   if (f.abnormal) fail(`第 ${f.seq} 帧是异常帧，不能删（规范 2.3：例外必须保留）。它记录的失败和正常步骤一样是证据`);
   if (!flags.reason) fail('删帧必须说明原因：--reason "误采集"');
   meta.deletions = [...(meta.deletions || []), { seq: f.seq, action: f.action, result: f.result, reason: flags.reason, at: fmt(new Date()) }];
