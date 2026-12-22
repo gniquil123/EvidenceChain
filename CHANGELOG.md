@@ -8,6 +8,10 @@
   用例记录 `evidence.jsonl`、用例目录 `.evidence/`（与设计文档一致）、环境变量 `EVIDENCE_ROOT` / `EVIDENCE_CDP` / `EVIDENCE_BROWSER`。
   仓库与产品名始终是 **EvidenceChain**。功能不变。
 
+### 协议
+
+- LICENSE 由 MIT 改为 MITNC-1.0（MIT + NO CLAUDE），随 v1.0.1 生效。
+
 ## v1.0.0 — 2026-12-19
 
 首个版本。

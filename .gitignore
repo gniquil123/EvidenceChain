@@ -5,7 +5,6 @@ selftest/.evidence/
 selftest/log.html
 selftest/.tmp-cli/
 .evidence/
-strips/
 dist/
 *.zip
 

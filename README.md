@@ -1,6 +1,6 @@
 # EvidenceChain
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-blue.svg)](LICENSE)
 
 **evidence** —— 把一个测试用例的关键步骤，按先后顺序串成一张**可缩放的流程画布**（单个 HTML 文件）：每一步一张截图（或一段命令输出），箭头标出做了什么动作，图下写着看到了什么结果。审查的人打开 `evidence.html`，一屏看完整个过程，不用读 AI 的文字总结。
 
@@ -155,4 +155,4 @@ node selftest/selftest.mjs
 
 ## 协议
 
-[MIT](LICENSE)
+[MITNC-1.0（MIT + NO CLAUDE）](LICENSE)
