@@ -40,9 +40,7 @@ function fail(msg) {
   throw new Error(msg);
 }
 
-function usage(msg) {
-  if (msg) console.error(msg + "\n");
-  console.error(`用法：
+const USAGE_TEXT = `用法：
   node evidence.mjs start <用例名> -c "<验收点>" [-c …] [--need image,text]   开始一个用例，必须先登记验收点清单
   node evidence.mjs add <图片路径|-> -c <编号> -m "<动作 → 结果>" [--at <时间>]   追加一帧，必须挂靠验收点
   node evidence.mjs shot -c <编号> -m "<动作 → 结果>" [--cdp <端口>] [--target <关键字>] [--full]
@@ -58,7 +56,12 @@ function usage(msg) {
 验收点：start 用 -c 登记清单（自动编号 C1、C2…）；之后每一帧都用 -c 挂靠（多个用逗号分隔），不挂靠的帧会被拒绝。
 证据类型：--need 声明这条链要求哪几类，默认 image（界面/实物截图）；text = 命令/数据输出。finish 时校验。
 说明文字：「→」前是动作（画在箭头上），后是结果（写在图下）；以「!」开头 = 异常帧。菜单路径用「›」分隔。
-标注：--mark x,y,w,h[=说明]，坐标为截图像素（左上角原点），可重复写多个。`);
+标注：--mark x,y,w,h[=说明]，坐标为截图像素（左上角原点），可重复写多个。
+每个命令的详细参数和示例：node evidence.mjs <命令> -h（如 node evidence.mjs add -h）`;
+
+function usage(msg) {
+  if (msg) console.error(msg + "\n");
+  console.error(USAGE_TEXT);
   process.exit(1);
 }
 
@@ -825,9 +828,160 @@ function cmdList({ flags }) {
   }
 }
 
+/* ---------- 分命令帮助：<命令> -h / --help ---------- */
+
+const HELP = {
+  start: `start —— 开始一条证据链（用例）
+
+用法：node evidence.mjs start <用例名> -c "<验收点>" [-c "<验收点2>" …] [--need image,text] [--id <目录名>] [--cols <列数>] [--root <根目录>]
+
+参数：
+  <用例名>          必填。这条链验证什么，显示在画布标题。
+  -c "<验收点>"     必填，可重复。开始前把要验证的几件事一条条登记（自动编号 C1、C2…）。
+                    之后每一帧都要用 -c 挂靠到其中一条；finish 时逐条校验有没有证据。
+  --need image,text 这条链要求的证据类型，逗号分隔。默认 image（界面/实物截图必须有）；
+                    text = 命令/数据输出，可选。无界面的产品用 --need text。
+  --id <目录名>     用例目录名，默认按时间自动生成（如 20261222-150405）。
+  --cols <列数>     画布列数，默认按窗口比例自动；也受控制台「默认选项」影响。
+  --root <根目录>   数据放哪，默认当前目录（也可用环境变量 EVIDENCE_ROOT）。
+
+示例：
+  node evidence.mjs start "销售订单审核" -c "订单创建成功" -c "库存扣减正确"
+  node evidence.mjs start "接口冒烟" -c "返回 200" --need text --id api-smoke
+
+注意：验收点清单开始后不能改；漏登记的验收点不会出现在 finish 校验里，开始前想全。`,
+
+  add: `add —— 追加一帧图像证据（截图 / 照片 / 图片文件）
+
+用法：node evidence.mjs add <图片路径|-> -c <编号>[,编号…] -m "<动作 → 结果>" [--at "YYYY-MM-DD HH:mm:ss"] [--mark x,y,w,h[=说明]] … [--run <用例目录>]
+
+参数：
+  <图片路径>         必填。截图文件（png / jpg / gif / webp / svg）；写 - 表示从 stdin 读图片字节。
+  -c <编号>          必填。挂靠到 start 登记的哪条验收点（如 -c C1；一帧可同时挂多条：-c C1,C3）。
+  -m "动作 → 结果"   必填。「→」前是动作（画在箭头上），后是结果（只写这张图里看得见的）；
+                     以「!」开头 = 异常帧（标红）。菜单路径用「›」分隔，不要用「→」。
+  --at "时间"        采集时间（YYYY-MM-DD HH:mm:ss），默认取文件的修改时间。
+  --mark x,y,w,h[=说明]  图上画标注框（橙色，坐标为截图像素、左上角原点），可重复写多个。
+  --run <用例目录>   指定用例；默认落到最新的链。
+
+示例：
+  node evidence.mjs add D:/shots/03.png -c C1 -m "点击【保存】 → 提示保存成功"
+  node evidence.mjs add - -c C2 -m "!断言失败 → 提示「库存不足」" < shot.png`,
+
+  shot: `shot —— 现场截屏并追加一帧（截浏览器调试端口里的当前页）
+
+用法：node evidence.mjs shot -c <编号> -m "<动作 → 结果>" [--cdp <端口>] [--target <关键字>] [--full] [--mark …] [--wait 毫秒] [--run <用例目录>]
+
+参数：
+  -c <编号>          必填。挂靠哪条验收点。
+  -m "动作 → 结果"   必填。同 add。
+  --cdp <端口>       浏览器调试端口，默认 9222（也可环境变量 EVIDENCE_CDP）。
+                     浏览器要先带 --remote-debugging-port=<端口> 启动。
+  --target <关键字>  按 URL 或标题选截哪个页面；指定了就必须命中，否则报错（不会悄悄截错页）。
+  --full             截整页（不只是当前视口）。
+  --mark …           同 add。
+  --wait 毫秒        截屏前先等待（等动画 / 弹窗出现）。
+
+示例：
+  node evidence.mjs shot -c C1 -m "点击【审核】 → 状态变已审核" --target "销售订单"`,
+
+  run: `run —— 执行一条命令，把输出记成一帧（编译 / 部署 / 查库 / 调接口这类没有界面的步骤）
+
+用法：node evidence.mjs run -c <编号> [-m "<动作 → 结果>"] [--timeout 毫秒] -- <命令>
+
+参数：
+  -c <编号>          必填。挂靠哪条验收点。
+  -m "动作 → 结果"   可选。缺省时动作取「执行 <命令>」、结果取「退出码 N，用时 X」。
+  --timeout 毫秒     命令超时强制结束。
+  -- 之后             整段都是要执行的命令（经系统 shell），不再按 evidence 的参数解析。
+
+行为：
+  - 退出码非 0 自动标为异常帧；输出头 10 行 + 尾 18 行画在画布上，完整内容存 NNN.txt；
+  - Windows 下经 cmd.exe 执行，要 bash 语法就写 -- bash -c "…"。
+
+示例：
+  node evidence.mjs run -c C2 -- sqlcmd -S . -d MyDb -Q "select status from so_main"
+  node evidence.mjs run -c C1 -m "编译 → 0 警告" -- dotnet build -nologo -v:q`,
+
+  edit: `edit —— 修改某帧的说明 / 时间 / 标注
+
+用法：node evidence.mjs edit <序号> [-m "<动作 → 结果>"] [--at "时间"] [--mark x,y,w,h[=说明]] [--clear-marks] [--run <用例目录>]
+
+参数：
+  <序号>       必填。要改第几帧（1 开始；node evidence.mjs list 可对照）。
+  -m "…"       新的说明（规则同 add）。
+  --mark …     覆盖原有标注；--clear-marks 清掉全部标注。
+  注意：封板（finish）之后不能改异常标记、不能改标注——改说明笔误仍允许。`,
+
+  rm: `rm —— 删除一帧（限制很严）
+
+用法：node evidence.mjs rm <序号> --reason "<原因>" [--run <用例目录>]
+
+参数与限制：
+  <序号>            必填。
+  --reason "<原因>" 必填。为什么删（如"误采集"），删除记录会留在链里可查。
+  异常帧（! 开头）禁止删除——规范要求失败和异常必须保留。
+  删完后后面的帧自动前移重排，图片文件名同步改名。`,
+
+  finish: `finish —— 完整性校验 + 封板（交付前的最后一道门槛）
+
+用法：node evidence.mjs finish [--run <用例目录>]
+
+校验两条，任一不满足就列出缺口并退出码 1（不生成最终交付物）：
+  1. 每条验收点至少有一帧挂靠（缺哪条会点名）；
+  2. --need 声明的证据类型齐备（缺 image / 缺 text 会点名）。
+
+通过则封板：此后 add / shot / rm 全部拒绝，edit 不能改异常标记和标注——防"验完再补图"。
+封板后的画布顶部显示绿条：验收点 → 帧号对照（可点击跳转）。`,
+
+  hub: `hub —— 生成全部用例的总览页（静态单文件，批量查看）
+
+用法：node evidence.mjs hub [--open] [--root <根目录>]
+
+生成 <根>/.evidence/index.html：每条链一行（帧数、异常、验收点覆盖、证据类型、封板状态），
+点标题打开该链的画布。--open 生成后直接用浏览器打开。要带操作按钮的实时版本用 serve。`,
+
+  serve: `serve —— 控制台（本地网页：批量查看产物、表单新建用例、设置默认选项）
+
+用法：node evidence.mjs serve [--port 7777] [--no-open] [--root <根目录>]
+
+参数：
+  --port <端口>  默认 7777（也可环境变量 EVIDENCE_PORT）。
+  --no-open      不自动打开浏览器。
+  只绑 127.0.0.1，仅本机可访问；Ctrl+C 停止。
+
+页面功能：
+  - 用例列表：帧数、异常、验收点覆盖、封板状态，点「打开画布」直接看，未封板可点「封板」；
+  - 新建用例表单：填用例名 + 验收点（一行一条）——与命令行同一套代码路径，强制门槛原样生效；
+  - 默认选项：必需证据类型、列数，存进 .evidence/config.json，命令行 start 也使用。`,
+
+  build: `build —— 按当前查看器模板重新生成某条链的 evidence.html
+
+用法：node evidence.mjs build [--run <用例目录>]
+
+什么时候用：改过 viewer.html（模板）之后，给已有链重新生成，不必重新 add。`,
+
+  open: `open —— 用浏览器打开某条链的 evidence.html
+
+用法：node evidence.mjs open [--run <用例目录>]
+
+优先找 Chrome / Edge 打开（旧内核渲染不了画布）；找不到时用系统默认方式打开。`,
+
+  list: `list —— 列出全部用例
+
+用法：node evidence.mjs list [--root <根目录>]
+
+每条一行：目录名、帧数、异常数、验收点覆盖（已覆盖/总数）、是否封板、用例名。`,
+};
+
 function main() {
+  if (process.argv[2] === "-h" || process.argv[2] === "--help") return console.log(USAGE_TEXT);   // 裸 -h：总用法
   const [cmd, ...rest] = process.argv.slice(2);
   const commands = { start: cmdStart, add: cmdAdd, shot: cmdShot, edit: cmdEdit, rm: cmdRm, finish: cmdFinish, build: cmdBuild, open: cmdOpen, hub: cmdHub, serve: cmdServe, list: cmdList };
+  if (rest.includes("-h") || rest.includes("--help")) {   // 分命令帮助：<命令> -h 只讲这一个命令（run 不在 commands 表里，单独看 HELP）
+    if (HELP[cmd]) return console.log(HELP[cmd]);
+    if (!cmd) return console.log(USAGE_TEXT);
+  }
   if (cmd === "run") {                                // 「--」之后整段都是要执行的命令，不再当工具的参数解析
     const i = rest.indexOf("--");
     if (i < 0 || i === rest.length - 1) usage('run 用法：node evidence.mjs run [-m "<动作 → 结果>"] [--timeout 毫秒] -- <命令>');

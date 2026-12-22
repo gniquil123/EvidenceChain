@@ -331,6 +331,10 @@ async function main() {
   check("C08", "add 非图片文件被拒", r.code === 1 && r.err.includes("不认识"), r.err);
   r = cli(["add", path.join(here, ".tmp-cli", "no-such.png"), "-c", "C1", "-m", "a → b"]);
   check("C45", "add 文件路径不存在 → 报错带路径和改法", r.code === 1 && r.err.includes("找不到图片文件") && r.err.includes("怎么改"), r.err);
+  r = cli(["add", "-h"]);
+  check("C46", "add -h 只讲这一个命令且退出码 0", r.code === 0 && r.out.includes("add —— 追加一帧图像证据") && r.out.includes("挂靠") && !r.out.includes("serve ——"), `${r.out.split("\n")[0]}（共 ${r.out.split("\n").length} 行）`);
+  r = runTool(["-h"]);
+  check("C47", "裸 -h 打印总用法", r.code === 0 && r.out.includes("用法：") && r.out.includes("finish"), r.out.split("\n").length + " 行");
   r = cli(["add", path.join(SHOTS, "04.png"), "-c", "C1", "-m", "点击【生单 › 销售出库单】 → 弹出生单窗口", "--mark", "10,20,30,40=标注一", "--mark=5,5,5,5"]);
   check("C09", "add 带两个标注", r.code === 0, r.out);
   let rows = read();
