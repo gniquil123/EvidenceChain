@@ -14,7 +14,7 @@
 
 ![放大到异常步骤](docs/focus.png)
 
-> 仓库里的 `EvidenceChain.md` 是整个设想的设计文档（给 AI 用的测试证据链验证器），`evidence` 是从中落地的第一个功能：先解决「过程看得见」。
+> 本仓库 = **一套规范 + 一份参考实现**：[EvidenceChain.md](EvidenceChain.md) 是《验证证据链与结果规范》，产品无关——网页、桌面应用、命令行工具、后端服务都适用；`evidence` 工具是它的参考实现。
 
 ## 效果
 
@@ -79,7 +79,7 @@ node evidence.mjs build | open | list                                      # 重
 | `?` | 图例和快捷键 |
 | 地址栏 `evidence.html#5` | 直接打开第 5 帧的放大视图 |
 
-## AI 怎么接入（按截图来源选一种）
+## 证据采集：参考实现的接入方式（规范本身不限定采集工具）
 
 **1. ZCode 内置浏览器（browser-use）**——已实测。截图后 `nodeRepl.emitImage()`，工具结果第一行会给出自动落盘的路径（`Browser screenshot saved to: …png`），拿它去 `add`：
 
@@ -123,7 +123,7 @@ node evidence.mjs run -- sqlcmd -S . -d MyDb -Q "select count(*) from SO_SalesOr
 把 `<工具目录>` 换成你放 `evidence.mjs` 的目录：
 
 ```
-做验证时用 evidence 记录过程（工具在 <工具目录>，零依赖）：
+做验证时按 EvidenceChain 规范（仓库 EvidenceChain.md）用 evidence 记录过程，工具在 <工具目录>，零依赖：
 1. 开始时执行：node <工具目录>/evidence.mjs start "<用例名>"
 2. 每做完一个关键步骤，截一张图并记录：
    node <工具目录>/evidence.mjs add <截图路径> -m "<动作> → <截图里看得见的结果>"
