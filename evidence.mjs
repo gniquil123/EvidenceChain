@@ -985,7 +985,7 @@ function main() {
   if (cmd === "run") {                                // 「--」之后整段都是要执行的命令，不再当工具的参数解析
     const i = rest.indexOf("--");
     if (i < 0 || i === rest.length - 1) usage('run 用法：node evidence.mjs run [-m "<动作 → 结果>"] [--timeout 毫秒] -- <命令>');
-    return cmdRun(parseArgs(rest.slice(0, i)), rest.slice(i + 1).join(" "));
+    return cmdRun(parseArgs(rest.slice(0, i)), rest.slice(i + 1).join(" ")).catch((e) => { console.error(String(e.message || e)); process.exit(1); });
   }
   if (!commands[cmd] || rest.includes("-h") || rest.includes("--help")) usage(cmd && commands[cmd] ? "" : cmd ? `未知命令：${cmd}` : "");
   try {
